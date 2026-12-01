@@ -552,6 +552,26 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** "Don't track this" for a bridge window no account is linked to yet. */
+    fun ignoreBridgeWindow(question: BridgeInbox.Unlinked) {
+        val app = getApplication<DemeterApp>()
+        viewModelScope.launch {
+            CapturePass.exclusive { BridgeInbox.ignore(app, capture, question) }
+            captureChanged()
+        }
+    }
+
+    /** "Track it again": the window's question comes back from the current snapshot. */
+    fun trackBridgeWindowAgain(windowKey: String) {
+        val app = getApplication<DemeterApp>()
+        viewModelScope.launch {
+            CapturePass.exclusive { BridgeInbox.trackAgain(app, capture, windowKey) }
+            captureChanged()
+            CapturePass.run(app, "manual")
+            captureChanged()
+        }
+    }
+
     /** Turns the Mac bridge off: unpairs every Mac, drops its questions and stops watching the folder. */
     fun disableBridge() {
         val app = getApplication<DemeterApp>()
@@ -559,6 +579,7 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
             CapturePass.exclusive {
                 container.db.bridgeDao().pairingsOnce().forEach { BridgeInbox.unpair(app, capture, it.bridgeId) }
                 capture.bridgeUnlinkedJson = null
+                capture.bridgeIgnoredKeys = emptySet()
                 capture.bridgeTree?.let { FolderGrants.release(app, it) }
                 capture.bridgeTree = null
                 container.db.inboxDao().clearLedger(BridgeInbox.SOURCE)

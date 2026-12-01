@@ -72,6 +72,7 @@ internal fun BridgeSection(viewModel: DemeterViewModel) {
     // A question from a Mac that is no longer paired could not be answered, so it isn't asked.
     val unlinked = remember(version) { BridgeInbox.decodeUnlinked(viewModel.capture.bridgeUnlinkedJson) }
         .filter { q -> pairings.any { it.bridgeId == q.bridgeId } }
+    val ignored = remember(version) { viewModel.capture.bridgeIgnoredKeys.sorted() }
     var proposal by remember { mutableStateOf<PairingProposal?>(null) }
     // "Check again" found nothing. Cleared once a pairing file shows up, so the line never
     // sits under (or, after "Not now", returns without) a fingerprint card that proves otherwise.
@@ -287,6 +288,21 @@ internal fun BridgeSection(viewModel: DemeterViewModel) {
     }
 
     if (pairings.isNotEmpty()) {
+        // Windows the user said not to track, listed with the linked ones so they can come back.
+        ignored.forEach { key ->
+            val label = BridgeInbox.questionFor(key, "")?.label ?: key
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "• $label → not tracked",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = { viewModel.trackBridgeWindowAgain(key) },
+                    modifier = Modifier.semantics { contentDescription = "Track $label again" },
+                ) { Text("Track it again") }
+            }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(onClick = { viewModel.runCaptureNow { checkResult = it } }) { Text("Check now") }
             TurnOffMacButton { confirmTurnOff = true }
@@ -313,6 +329,8 @@ internal fun BridgeSection(viewModel: DemeterViewModel) {
             // which drops this question — or, if the answer no longer applied, asks it afresh.
             stateKey = q.windowKey to version,
             onLink = { viewModel.linkBridgeWindow(q, it, seen = null) },
+            onIgnore = { viewModel.ignoreBridgeWindow(q) },
+            ignoreDescription = "Don't track ${q.label}",
         )
     }
 }
@@ -339,6 +357,8 @@ private fun LinkPicker(
     stateKey: Any,
     onLink: (BridgeInbox.LinkTarget) -> Unit,
     onCancel: (() -> Unit)? = null,
+    onIgnore: (() -> Unit)? = null,
+    ignoreDescription: String = "Don't track this",
 ) {
     // Kept per question ([stateKey]), not per list of [choices]: the account an answer adds
     // changes the choices before the question goes, and must not re-arm the button for a second.
@@ -385,5 +405,18 @@ private fun LinkPicker(
             Text(selected?.let { "Link to ${it.description}" } ?: "Link")
         }
         onCancel?.let { TextButton(onClick = it) { Text("Cancel") } }
+    }
+    onIgnore?.let { ignore ->
+        // Shares [sent] with "Link": one answer per question, whichever is pressed first.
+        TextButton(
+            onClick = {
+                if (!sent) {
+                    sent = true
+                    ignore()
+                }
+            },
+            enabled = !sent,
+            modifier = Modifier.semantics { contentDescription = ignoreDescription },
+        ) { Text("Don't track this") }
     }
 }

@@ -3,6 +3,7 @@ package com.demeter.app.platform.capture
 import com.demeter.app.DemeterApp
 import com.demeter.app.bridge.BridgeProtocol
 import com.demeter.app.bridge.BridgeWindow
+import com.demeter.app.bridge.CollectorHealth
 import com.demeter.app.bridge.OpenResult
 import com.demeter.app.bridge.PairingProposal
 import com.demeter.app.bridge.PinnedBridge
@@ -119,6 +120,8 @@ object BridgeInbox {
         settings.bridgeUnlinkedJson = encodeUnlinked(
             decodeUnlinked(settings.bridgeUnlinkedJson).filterNot { it.bridgeId == bridgeId },
         )
+        // Pairing again means saying where each window goes, the skipped ones included.
+        settings.bridgeIgnoredKeys = emptySet()
         app.container.repository.logEvent(null, null, "bridge_unpaired", "Unpaired from $name. Its windows keep their last values.")
     }
 
@@ -131,6 +134,8 @@ object BridgeInbox {
         val dao = app.container.db.bridgeDao()
         val repo = app.container.repository
         val pairing = dao.pairing(question.bridgeId) ?: return
+        // "Don't track this" was the answer that got there first.
+        if (question.windowKey in settings.bridgeIgnoredKeys) return
         val offered = linkTargets(
             question, repo.accounts().first(), repo.latestWindowsOnce(), dao.linksOnce(),
             canAddAccount = repo.canAddAccount(question.provider),
@@ -147,6 +152,55 @@ object BridgeInbox {
         dao.rewindSeq(pairing.bridgeId)
         app.container.db.inboxDao().clearLedger(SOURCE)
     }
+
+    /**
+     * "Don't track this": [question]'s window is skipped on every later snapshot until "Track it
+     * again". Like an answer, only for a Mac still paired and a window nothing links yet.
+     */
+    suspend fun ignore(app: DemeterApp, settings: CaptureSettings, question: Unlinked) {
+        val dao = app.container.db.bridgeDao()
+        if (dao.pairing(question.bridgeId) == null || dao.link(question.windowKey) != null) return
+        settings.bridgeIgnoredKeys = settings.bridgeIgnoredKeys + question.windowKey
+        settings.bridgeUnlinkedJson = encodeUnlinked(
+            decodeUnlinked(settings.bridgeUnlinkedJson).filterNot { it.windowKey == question.windowKey },
+        )
+        app.container.repository.logEvent(null, null, "bridge_ignored", "Your Mac's ${question.label} is no longer tracked.")
+    }
+
+    /** Undoes [ignore]: the current snapshot is read again so the window's question comes back now. */
+    suspend fun trackAgain(app: DemeterApp, settings: CaptureSettings, windowKey: String) {
+        if (windowKey !in settings.bridgeIgnoredKeys) return
+        settings.bridgeIgnoredKeys = settings.bridgeIgnoredKeys - windowKey
+        val dao = app.container.db.bridgeDao()
+        // The file holds the snapshot accepted last; let that one seq be read again.
+        dao.pairingsOnce().maxByOrNull { it.lastIssuedAtEpochSec ?: Long.MIN_VALUE }?.let { dao.rewindSeq(it.bridgeId) }
+        app.container.db.inboxDao().clearLedger(SOURCE)
+        val label = questionFor(windowKey, "")?.label ?: "window"
+        app.container.repository.logEvent(null, null, "bridge_tracked", "Your Mac's $label is tracked again.")
+    }
+
+    /**
+     * Whether [w] is left out of a snapshot before anything is linked or asked: the user said
+     * not to track it, or its reset had already passed when the Mac read it (a cached or
+     * session-log reading) — that figure is an ended cycle's, and dated at its read time it
+     * would stand as the window's current state, over a newer cycle's reset.
+     */
+    fun skipped(w: BridgeWindow, ignored: Set<String>, now: Instant): Boolean {
+        if (w.windowKey in ignored) return true
+        val reset = w.resetsAt ?: return false
+        return !reset.isAfter(minOf(w.observedAt, now))
+    }
+
+    /**
+     * What the Mac's collectors said, in one line. An "ok" with a detail (Codex read from its
+     * session log because the app-server failed) says so, rather than a bare "OK" beside the error.
+     */
+    fun collectorStatus(collectors: List<CollectorHealth>): String? = collectors.joinToString(" · ") { c ->
+        when {
+            c.status == "ok" && c.detail == null -> "${collectorName(c.id)} OK"
+            else -> "${collectorName(c.id)}: ${c.detail ?: c.status}"
+        }
+    }.ifBlank { null }
 
     /**
      * Whether an answer still applies: the window's link is still the one the question was asked
@@ -210,7 +264,9 @@ object BridgeInbox {
                 val perKind = snapshot.windows.groupingBy { it.provider to kindFor(it.windowMinutes) }.eachCount()
                 var updated = 0
                 val unlinked = mutableListOf<Unlinked>()
+                val ignored = settings.bridgeIgnoredKeys
                 for (w in snapshot.windows) {
+                    if (skipped(w, ignored, now)) continue
                     val ambiguous = perKind.getValue(w.provider to kindFor(w.windowMinutes)) > 1
                     when (val outcome = applyWindow(app, pairing, w, now, ambiguous)) {
                         is WindowOutcome.Written -> updated++
@@ -222,14 +278,11 @@ object BridgeInbox {
                     bridgeId = pairing.bridgeId,
                     keyId = pairing.keyId,
                     seq = snapshot.seq,
-                    issuedAt = snapshot.issuedAt.epochSecond,
+                    // A Mac clock running ahead (up to the 24 hours open() allows) must not keep
+                    // "last snapshot just now" showing long after the Mac stopped sending.
+                    issuedAt = minOf(snapshot.issuedAt, now).epochSecond,
                     checkedAt = now.epochSecond,
-                    status = snapshot.collectors.joinToString(" · ") { c ->
-                        when (c.status) {
-                            "ok" -> "${collectorName(c.id)} OK"
-                            else -> "${collectorName(c.id)}: ${c.detail ?: c.status}"
-                        }
-                    }.ifBlank { null },
+                    status = collectorStatus(snapshot.collectors),
                 )
                 settings.bridgeUnlinkedJson = encodeUnlinked(unlinked)
                 inbox.upsertLedger(ledger("ACCEPTED"))
@@ -390,14 +443,17 @@ object BridgeInbox {
     }
 
     /** Asks again where an existing link's window goes; null for a key this version can't read. */
-    fun questionFor(link: BridgeWindowLinkEntity): Unlinked? {
+    fun questionFor(link: BridgeWindowLinkEntity): Unlinked? = questionFor(link.windowKey, link.bridgeId)
+
+    /** [windowKey] read back into the question it was asked as; null for a key this version can't read. */
+    fun questionFor(windowKey: String, bridgeId: String): Unlinked? {
         // The key is "<provider>/<collector family>/<limit id>/<minutes or none>" (BridgeWindow.windowKey).
-        val parts = link.windowKey.split('/')
+        val parts = windowKey.split('/')
         if (parts.size < 4) return null
         val provider = Provider.entries.firstOrNull { it.name == parts.first() } ?: return null
         val minutes = parts.last().toIntOrNull()
         val limitId = parts.subList(2, parts.size - 1).joinToString("/")
-        return Unlinked(link.windowKey, provider, labelFor(parts[1], provider, limitId, minutes), minutes, link.bridgeId)
+        return Unlinked(windowKey, provider, labelFor(parts[1], provider, limitId, minutes), minutes, bridgeId)
     }
 
     private fun kindFor(minutes: Int?): WindowKind = when (minutes) {
