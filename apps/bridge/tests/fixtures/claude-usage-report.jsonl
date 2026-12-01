@@ -1,0 +1,3 @@
+{"type":"system","subtype":"init","claude_code_version":"2.1.325"}
+not json: a stray line
+{"type":"result","subtype":"success","is_error":false,"usage_report":{"rate_limits":{"limits":[{"kind":"session","percent":84,"resets_at":"2026-11-30T23:58:00Z","scope":null},{"kind":"weekly","percent":24,"resets_at":"2026-12-01T10:59:00-08:00","scope":null},{"kind":"weekly","percent":0,"resets_at":null,"scope":"fable"},{"kind":"weekly","percent":null,"resets_at":null,"scope":"nothing-known"},{"kind":"mystery","percent":130,"resets_at":"2026-12-31T00:00:00.000+00:00","scope":null}]}}}

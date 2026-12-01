@@ -1,0 +1,971 @@
+#!/usr/bin/python3
+"""Demeter Bridge: reads AI usage limits on this Mac and hands a signed snapshot to the phone.
+
+Implements docs/bridge-protocol.md (v1). Strictly read-only: it never reads auth.json, tokens,
+cookies or the Keychain, and never sends a prompt. Python 3.9 standard library only; signing
+uses /usr/bin/openssl (ECDSA P-256, SHA-256).
+"""
+import argparse
+import base64
+import fcntl
+import glob
+import hashlib
+import json
+import math
+import os
+import plistlib
+import re
+import select
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import uuid
+from datetime import datetime, timedelta, timezone
+
+PAIRING_FILE = "demeter-bridge-pairing.json"
+SNAPSHOT_FILE = "demeter-bridge.json"
+PAIRING_FORMAT = "demeter.bridge.pairing/1"
+ENVELOPE_FORMAT = "demeter.bridge/1"
+PHONE_DIR = "/sdcard/Documents/DemeterBridge"
+LABEL = "com.demeter.bridge"
+OPENSSL = "/usr/bin/openssl"
+PYTHON = "/usr/bin/python3"
+
+LOG_LIMIT_BYTES = 1024 * 1024
+CODEX_TIMEOUT_S = 20
+CLAUDE_TIMEOUT_S = 60
+CLAUDE_MIN_INTERVAL_S = 3600  # the design allows the Claude collector at most hourly
+ADB_TIMEOUT_S = 60
+
+USER_HOME = os.path.expanduser("~")
+DEFAULT_STATE_DIR = os.path.join(USER_HOME, "Library", "Application Support", "DemeterBridge")
+DEFAULT_LOG_DIR = os.path.join(USER_HOME, "Library", "Logs", "DemeterBridge")
+LAUNCH_AGENTS_DIR = os.path.join(USER_HOME, "Library", "LaunchAgents")
+SDK_ADB = os.path.join(USER_HOME, "Library", "Android", "sdk", "platform-tools", "adb")
+# launchd starts jobs with a bare PATH; these are where codex, claude and adb usually live.
+TOOL_DIRS = [os.path.join(USER_HOME, ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin"]
+
+CLAUDE_ARGS = ["-p", "/usage", "--output-format", "stream-json", "--verbose",
+               "--settings", '{"disableAllHooks":true}', "--no-session-persistence"]
+CLAUDE_KIND_MINUTES = {"session": 300, "five_hour": 300, "weekly": 10080, "seven_day": 10080}
+NO_CLAUDE_REPORT = "Claude Code returned no usage report for this login."
+
+
+class BridgeError(Exception):
+    """A problem the user can act on; reported in one line, never as a traceback."""
+
+
+class CollectorError(Exception):
+    pass
+
+
+class Paths:
+    def __init__(self, home=None):
+        self.custom = home is not None
+        self.state_dir = os.path.abspath(home) if home else DEFAULT_STATE_DIR
+        self.log_dir = os.path.join(self.state_dir, "logs") if home else DEFAULT_LOG_DIR
+        self.key = os.path.join(self.state_dir, "key.pem")
+        self.config = os.path.join(self.state_dir, "config.json")
+        self.state = os.path.join(self.state_dir, "state.json")
+        self.outbox = os.path.join(self.state_dir, "outbox")
+        self.lock = os.path.join(self.state_dir, "run.lock")
+        self.installed_script = os.path.join(self.state_dir, "demeter_bridge.py")
+        self.log = os.path.join(self.log_dir, "bridge.log")
+        self.plist = os.path.join(LAUNCH_AGENTS_DIR, LABEL + ".plist")
+
+
+# ---------------------------------------------------------------- files and log
+
+def read_json(path, default=None):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return default
+
+
+def write_bytes_atomic(path, data):
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, path)
+
+
+def write_json(path, obj):
+    write_bytes_atomic(path, (json.dumps(obj, indent=2) + "\n").encode("utf-8"))
+
+
+def log(paths, message):
+    os.makedirs(paths.log_dir, exist_ok=True)
+    trim_log(paths.log)
+    stamp = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S %z")
+    with open(paths.log, "a") as f:
+        f.write(f"{stamp} {message}\n")
+
+
+def trim_log(path, limit=LOG_LIMIT_BYTES):
+    """Keeps the newest half once the log reaches the limit. Trims in place because launchd
+    holds the same file open for the job's stdout and stderr."""
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return
+    if size < limit:
+        return
+    with open(path, "r+b") as f:
+        f.seek(size - limit // 2)
+        tail = f.read()
+        tail = tail[tail.find(b"\n") + 1:]
+        f.seek(0)
+        f.write(tail)
+        f.truncate()
+
+
+# ---------------------------------------------------------------- keys and signing
+
+def openssl(args, data=None):
+    result = subprocess.run([OPENSSL] + args, input=data, capture_output=True)
+    if result.returncode != 0:
+        detail = result.stderr.decode("utf-8", "replace").strip().splitlines()
+        raise BridgeError(f"openssl {args[0]} failed: {detail[-1] if detail else result.returncode}")
+    return result.stdout
+
+
+def generate_key(path):
+    pem = openssl(["ecparam", "-name", "prime256v1", "-genkey", "-noout"])
+    tmp = path + ".tmp"
+    if os.path.exists(tmp):
+        os.remove(tmp)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(pem)
+    os.replace(tmp, path)
+
+
+def public_key_der(key_path):
+    return openssl(["ec", "-in", key_path, "-pubout", "-outform", "DER"])
+
+
+def key_id_of(spki_der):
+    return hashlib.sha256(spki_der).hexdigest()[:32]
+
+
+def fingerprint(key_id):
+    upper = key_id.upper()
+    return " ".join(upper[i:i + 4] for i in range(0, len(upper), 4))
+
+
+def sign(key_path, data):
+    return openssl(["dgst", "-sha256", "-sign", key_path], data)
+
+
+def b64(data):
+    return base64.b64encode(data).decode("ascii")
+
+
+# ---------------------------------------------------------------- protocol documents
+
+def build_pairing(bridge_id, name, spki_der, created_at):
+    return {
+        "format": PAIRING_FORMAT,
+        "bridge_id": bridge_id,
+        "name": name,
+        "public_key": b64(spki_der),
+        "key_id": key_id_of(spki_der),
+        "created_at": created_at,
+    }
+
+
+def build_payload(bridge_id, seq, issued_at, windows, collectors):
+    return {
+        "v": 1,
+        "bridge_id": bridge_id,
+        "seq": seq,
+        "issued_at": issued_at,
+        "windows": windows,
+        "collectors": collectors,
+    }
+
+
+def encode_payload(payload):
+    return json.dumps(payload, separators=(",", ":")).encode("utf-8")
+
+
+def build_envelope(key_path, key_id, payload_bytes):
+    return {
+        "format": ENVELOPE_FORMAT,
+        "key_id": key_id,
+        "payload": b64(payload_bytes),
+        "sig": b64(sign(key_path, payload_bytes)),
+    }
+
+
+# ---------------------------------------------------------------- normalisation
+
+def _is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def clamp_percent(value):
+    if not _is_number(value):
+        return None
+    return float(min(100.0, max(0.0, value)))
+
+
+def parse_iso(text):
+    """ISO 8601 with an explicit zone -> epoch seconds. A time with no zone is ambiguous: None."""
+    m = re.match(r"^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(\.\d+)?(Z|[+-]\d{2}:?\d{2})$",
+                 text.strip())
+    if not m:
+        return None
+    day, clock, _, zone = m.groups()
+    try:
+        moment = datetime.strptime(f"{day}T{clock}", "%Y-%m-%dT%H:%M:%S")
+    except ValueError:
+        return None
+    if zone == "Z":
+        tz = timezone.utc
+    else:
+        digits = zone[1:].replace(":", "")
+        offset = timedelta(hours=int(digits[:2]), minutes=int(digits[2:]))
+        tz = timezone(offset if zone[0] == "+" else -offset)
+    return int(moment.replace(tzinfo=tz).timestamp())
+
+
+def epoch_seconds(value):
+    if isinstance(value, str):
+        return parse_iso(value)
+    if not _is_number(value) or value <= 0:
+        return None
+    if value > 1e11:  # milliseconds: 1e11 seconds is the year 5138
+        value = value / 1000.0
+    return int(value)
+
+
+def whole_minutes(value):
+    if not _is_number(value) or value <= 0:
+        return None
+    return int(value)
+
+
+def make_window(provider, collector, limit_id, minutes, used, resets, observed_at, plan, feed,
+                basis):
+    """One protocol window, or None when the vendor gave neither a percentage nor a reset."""
+    window = {
+        "provider": provider,
+        "collector": collector,
+        "limit_id": limit_id if isinstance(limit_id, str) and limit_id else "default",
+        "window_minutes": whole_minutes(minutes),
+        "used_percent": clamp_percent(used),
+        "resets_at": epoch_seconds(resets),
+        "observed_at": observed_at,
+        "plan": plan if isinstance(plan, str) and plan else None,
+        "feed": feed,
+        "feed_basis": basis,
+    }
+    if window["used_percent"] is None and window["resets_at"] is None:
+        return None
+    return window
+
+
+def window_key(window):
+    family = "codex" if window["collector"] == "codex-rollout" else window["collector"]
+    minutes = window["window_minutes"]
+    return "/".join([window["provider"], family, window["limit_id"],
+                     str(minutes) if minutes is not None else "none"])
+
+
+def codex_windows_from_rate_limits(result, observed_at):
+    """account/rateLimits/read result -> windows. Windows are classified by their length,
+    never by slot: the vendor has moved windows between primary and secondary before."""
+    if not isinstance(result, dict):
+        return []
+    buckets = result.get("rateLimitsByLimitId")
+    if isinstance(buckets, dict) and buckets:
+        pairs = list(buckets.items())
+    elif isinstance(result.get("rateLimits"), dict):
+        pairs = [(None, result["rateLimits"])]
+    else:
+        pairs = []
+    windows = []
+    for key, bucket in pairs:
+        if not isinstance(bucket, dict):
+            continue
+        limit_id = bucket.get("limitId") or key
+        for slot in ("primary", "secondary"):
+            w = bucket.get(slot)
+            if isinstance(w, dict):
+                windows.append(make_window(
+                    "OPENAI", "codex", limit_id, w.get("windowDurationMins"), w.get("usedPercent"),
+                    w.get("resetsAt"), observed_at, bucket.get("planType"), "codex-app-server",
+                    "documented"))
+    return [w for w in windows if w]
+
+
+def codex_windows_from_rollout(rate_limits, observed_at):
+    windows = []
+    for slot in ("primary", "secondary"):
+        w = rate_limits.get(slot)
+        if isinstance(w, dict):
+            windows.append(make_window(
+                "OPENAI", "codex-rollout", rate_limits.get("limit_id"), w.get("window_minutes"),
+                w.get("used_percent"), w.get("resets_at"), observed_at,
+                rate_limits.get("plan_type"), "codex-rollout", "observed"))
+    return [w for w in windows if w]
+
+
+def _find_key(obj, key):
+    if isinstance(obj, dict):
+        if key in obj:
+            return obj[key]
+        children = list(obj.values())
+    elif isinstance(obj, list):
+        children = obj
+    else:
+        return None
+    for child in children:
+        found = _find_key(child, key)
+        if found is not None:
+            return found
+    return None
+
+
+def claude_windows_from_stream(text, observed_at):
+    for line in text.splitlines():
+        try:
+            message = json.loads(line)
+        except ValueError:
+            continue
+        report = _find_key(message, "usage_report")
+        limits = report.get("rate_limits", {}).get("limits") if isinstance(report, dict) else None
+        if not isinstance(limits, list):
+            continue
+        windows = []
+        for limit in limits:
+            if not isinstance(limit, dict) or not isinstance(limit.get("kind"), str):
+                continue
+            kind = limit["kind"]
+            scope = limit.get("scope")
+            limit_id = scope if isinstance(scope, str) and scope else kind
+            windows.append(make_window(
+                "ANTHROPIC", "claude", limit_id, CLAUDE_KIND_MINUTES.get(kind),
+                limit.get("percent"), limit.get("resets_at"), observed_at, None,
+                "claude-usage-report", "documented"))
+        return [w for w in windows if w]
+    return []
+
+
+# ---------------------------------------------------------------- collectors
+
+def find_tool(name, configured=None, preferred=()):
+    candidates = [configured] if configured else []
+    candidates += list(preferred)
+    on_path = shutil.which(name)
+    if on_path:
+        candidates.append(on_path)
+    candidates += [os.path.join(d, name) for d in TOOL_DIRS]
+    for path in candidates:
+        if path and os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    return None
+
+
+def health(collector_id, status, detail=None):
+    return {"id": collector_id, "status": status, "detail": detail}
+
+
+def _read_line(fd, buf, deadline):
+    while b"\n" not in buf:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise CollectorError(f"Codex app-server did not answer within {CODEX_TIMEOUT_S} seconds.")
+        ready, _, _ = select.select([fd], [], [], remaining)
+        if not ready:
+            continue
+        chunk = os.read(fd, 65536)
+        if not chunk:
+            raise CollectorError("Codex app-server exited before answering.")
+        buf.extend(chunk)
+    line, _, rest = bytes(buf).partition(b"\n")
+    buf[:] = rest
+    return line
+
+
+def _await_response(fd, buf, msg_id, deadline):
+    while True:
+        try:
+            message = json.loads(_read_line(fd, buf, deadline))
+        except ValueError:
+            continue
+        if isinstance(message, dict) and message.get("id") == msg_id and "method" not in message:
+            error = message.get("error")
+            if error is not None:
+                code = error.get("code") if isinstance(error, dict) else None
+                raise CollectorError(f"Codex app-server refused the request (code {code}).")
+            return message.get("result")
+
+
+def codex_app_server_read(codex_path, timeout=CODEX_TIMEOUT_S):
+    """initialize -> initialized -> account/rateLimits/read, over newline-delimited JSON-RPC."""
+    proc = subprocess.Popen([codex_path, "-s", "read-only", "-a", "never", "app-server"],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, start_new_session=True)
+    deadline = time.monotonic() + timeout
+    buf = bytearray()
+    fd = proc.stdout.fileno()
+
+    def send(message):
+        proc.stdin.write((json.dumps(message) + "\n").encode("utf-8"))
+        proc.stdin.flush()
+
+    try:
+        send({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+              "params": {"clientInfo": {"name": "demeter-bridge", "version": "1"}}})
+        _await_response(fd, buf, 1, deadline)
+        send({"jsonrpc": "2.0", "method": "initialized"})
+        # No "params" key: Codex CLI 0.142.5 rejects any params object with -32600.
+        send({"jsonrpc": "2.0", "id": 2, "method": "account/rateLimits/read"})
+        return _await_response(fd, buf, 2, deadline)
+    except BrokenPipeError:
+        raise CollectorError("Codex app-server exited before answering.")
+    finally:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        proc.wait()
+        for stream in (proc.stdin, proc.stdout):
+            try:
+                stream.close()
+            except OSError:
+                pass
+
+
+def _last_rate_limits(path):
+    found = None
+    with open(path, "rb") as f:
+        for raw in f:
+            if b'"token_count"' not in raw:
+                continue
+            try:
+                line = json.loads(raw)
+            except ValueError:
+                continue
+            payload = line.get("payload") if isinstance(line, dict) else None
+            if not isinstance(payload, dict) or payload.get("type") != "token_count":
+                continue
+            rate_limits = payload.get("rate_limits")
+            stamp = line.get("timestamp")
+            observed = parse_iso(stamp) if isinstance(stamp, str) else None
+            if isinstance(rate_limits, dict) and observed is not None:
+                found = (rate_limits, observed)
+    return found
+
+
+def read_rollout(sessions_dir, max_files=10):
+    """The last rate-limit reading Codex wrote into its newest session logs (only `token_count`
+    lines are parsed). Compressed .jsonl.zst logs are ignored."""
+    def mtime(path):
+        try:
+            return os.path.getmtime(path)
+        except OSError:
+            return 0
+
+    paths = glob.glob(os.path.join(sessions_dir, "**", "rollout-*.jsonl"), recursive=True)
+    for path in sorted(paths, key=mtime, reverse=True)[:max_files]:
+        try:
+            found = _last_rate_limits(path)
+        except OSError:
+            continue
+        if found:
+            windows = codex_windows_from_rollout(*found)
+            if windows:
+                return windows
+    return []
+
+
+def default_sessions_dir():
+    return os.path.join(os.environ.get("CODEX_HOME") or os.path.join(USER_HOME, ".codex"),
+                        "sessions")
+
+
+def collect_codex(config, sessions_dir, timeout=CODEX_TIMEOUT_S):
+    codex = find_tool("codex", config.get("codex_path"))
+    if codex is None:
+        failure = health("codex", "unavailable", "The Codex CLI is not installed on this Mac.")
+    else:
+        try:
+            result = codex_app_server_read(codex, timeout)
+            windows = codex_windows_from_rate_limits(result, int(time.time()))
+            if windows:
+                return windows, [health("codex", "ok")]
+            failure = health("codex", "unavailable", "Codex reported no usage limits for this login.")
+        except (CollectorError, OSError) as e:
+            failure = health("codex", "error", str(e))
+    windows = read_rollout(sessions_dir)
+    if windows:
+        fallback = health("codex-rollout", "ok",
+                          "Read from Codex's newest session log because the app-server read failed.")
+    else:
+        fallback = health("codex-rollout", "unavailable",
+                          "No Codex session log holds a rate-limit reading.")
+    return windows, [failure, fallback]
+
+
+def run_claude(config, cwd):
+    claude = find_tool("claude", config.get("claude_path"))
+    if claude is None:
+        return [], health("claude", "unavailable", "Claude Code is not installed on this Mac.")
+    try:
+        result = subprocess.run([claude] + CLAUDE_ARGS, stdin=subprocess.DEVNULL,
+                                capture_output=True, timeout=CLAUDE_TIMEOUT_S, cwd=cwd)
+    except subprocess.TimeoutExpired:
+        return [], health("claude", "error",
+                          f"Claude Code did not finish within {CLAUDE_TIMEOUT_S} seconds.")
+    except OSError as e:
+        return [], health("claude", "error", f"Claude Code could not start: {e.strerror}.")
+    windows = claude_windows_from_stream(result.stdout.decode("utf-8", "replace"), int(time.time()))
+    if windows:
+        return windows, health("claude", "ok")
+    if result.returncode != 0:
+        return [], health("claude", "error", f"Claude Code exited with status {result.returncode}.")
+    return [], health("claude", "unavailable", NO_CLAUDE_REPORT)
+
+
+def collect_claude(config, state, cwd, now):
+    """At most hourly; in between, the last reading is re-sent with its original observed_at."""
+    cache = state.get("claude_cache")
+    if isinstance(cache, dict) and now - cache.get("at", 0) < CLAUDE_MIN_INTERVAL_S:
+        return cache["windows"], [cache["health"]]
+    windows, status = run_claude(config, cwd)
+    state["claude_cache"] = {"at": now, "windows": windows, "health": status}
+    return windows, [status]
+
+
+def collect_all(config, state, paths, sessions_dir=None):
+    windows, collectors = collect_codex(config, sessions_dir or default_sessions_dir())
+    if config.get("enable_claude"):
+        more, status = collect_claude(config, state, paths.state_dir, int(time.time()))
+        windows += more
+        collectors += status
+    unique, seen = [], set()
+    for w in windows:
+        if window_key(w) not in seen:
+            seen.add(window_key(w))
+            unique.append(w)
+    return unique, collectors
+
+
+# ---------------------------------------------------------------- carriers
+
+def delivery(status, detail, target=None):
+    return {"status": status, "detail": detail, "target": target}
+
+
+def adb_devices(adb):
+    result = subprocess.run([adb, "devices"], capture_output=True, text=True, timeout=15)
+    devices = []
+    for line in result.stdout.splitlines()[1:]:
+        parts = line.split()
+        if len(parts) >= 2:
+            devices.append((parts[0], parts[1]))
+    return devices
+
+
+def pick_device(devices, configured):
+    """(serial, None) or (None, why). Auto-pick skips emulators: one is often attached
+    alongside the real phone and may belong to someone else's session."""
+    ready = [serial for serial, state in devices if state == "device"]
+    if configured and configured in ready:
+        return configured, None
+    phones = [serial for serial in ready if not serial.startswith("emulator-")]
+    if len(phones) == 1:
+        return phones[0], None
+    if len(phones) > 1:
+        return None, f"{len(phones)} phones are connected; choose one with: setup --device SERIAL."
+    if any(state == "unauthorized" for _, state in devices):
+        return None, "A phone is connected but has not allowed USB debugging from this Mac."
+    return None, "No phone is connected over adb."
+
+
+def _adb(args):
+    try:
+        result = subprocess.run(args, capture_output=True, text=True, timeout=ADB_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        raise BridgeError(f"adb {args[3]} timed out.")
+    if result.returncode != 0:
+        lines = (result.stderr or result.stdout).strip().splitlines()
+        raise BridgeError(f"adb {args[3]} failed: {lines[-1] if lines else result.returncode}")
+
+
+def deliver_adb(config, files):
+    adb = find_tool("adb", config.get("adb_path"), preferred=[SDK_ADB])
+    if adb is None:
+        return delivery("skipped", "adb is not installed on this Mac.")
+    try:
+        devices = adb_devices(adb)
+    except (OSError, subprocess.SubprocessError) as e:
+        return delivery("skipped", f"adb could not list devices: {e}")
+    serial, why = pick_device(devices, config.get("device"))
+    if serial is None:
+        return delivery("skipped", why)
+    try:
+        _adb([adb, "-s", serial, "shell", "mkdir", "-p", PHONE_DIR])
+        for name, local in files:
+            _adb([adb, "-s", serial, "push", local, f"{PHONE_DIR}/{name}.tmp"])
+            _adb([adb, "-s", serial, "shell", "mv", "-f", f"{PHONE_DIR}/{name}.tmp",
+                  f"{PHONE_DIR}/{name}"])
+    except BridgeError as e:
+        return delivery("failed", str(e), serial)
+    return delivery("delivered", f"Delivered to phone {serial}.", serial)
+
+
+def deliver_folder(folder, files):
+    if not folder or not os.path.isdir(folder):
+        return delivery("skipped", f"The folder {folder} is not available.")
+    try:
+        for name, local in files:
+            tmp = os.path.join(folder, name + ".tmp")
+            shutil.copyfile(local, tmp)
+            os.replace(tmp, os.path.join(folder, name))
+    except OSError as e:
+        return delivery("failed", f"Could not write into {folder}: {e.strerror}.", folder)
+    return delivery("delivered", f"Delivered to {folder}.", folder)
+
+
+def deliver(config, files):
+    if config.get("carrier") == "folder":
+        return deliver_folder(config.get("folder"), files)
+    return deliver_adb(config, files)
+
+
+# ---------------------------------------------------------------- LaunchAgent
+
+def launchagent_plist(paths):
+    args = [PYTHON, paths.installed_script, "run"]
+    if paths.custom:
+        args += ["--home", paths.state_dir]
+    return {
+        "Label": LABEL,
+        "ProgramArguments": args,
+        "StartCalendarInterval": [{"Minute": minute} for minute in (0, 15, 30, 45)],
+        "RunAtLoad": True,
+        "StandardOutPath": paths.log,
+        "StandardErrorPath": paths.log,
+        "EnvironmentVariables": {"PATH": ":".join(TOOL_DIRS + ["/usr/bin", "/bin", "/usr/sbin",
+                                                               "/sbin"])},
+        "ProcessType": "Background",
+    }
+
+
+def _launchctl(*args):
+    return subprocess.run(["launchctl"] + list(args), capture_output=True, text=True)
+
+
+def install_launchagent(paths):
+    # The job runs a copy kept in Application Support: macOS privacy protection blocks
+    # background jobs from reading scripts under ~/Documents or ~/Desktop.
+    source = os.path.abspath(__file__)
+    if source != paths.installed_script:
+        shutil.copyfile(source, paths.installed_script)
+    os.chmod(paths.installed_script, 0o700)
+    os.makedirs(os.path.dirname(paths.plist), exist_ok=True)
+    write_bytes_atomic(paths.plist, plistlib.dumps(launchagent_plist(paths)))
+    domain = f"gui/{os.getuid()}"
+    _launchctl("bootout", f"{domain}/{LABEL}")
+    result = _launchctl("bootstrap", domain, paths.plist)
+    if result.returncode != 0:
+        time.sleep(1)  # bootout can still be finishing
+        result = _launchctl("bootstrap", domain, paths.plist)
+    if result.returncode != 0:
+        raise BridgeError(f"launchctl could not load {paths.plist}: {result.stderr.strip()}")
+
+
+def launchagent_state(paths):
+    if not os.path.exists(paths.plist):
+        return "not installed"
+    loaded = _launchctl("print", f"gui/{os.getuid()}/{LABEL}").returncode == 0
+    return "loaded, runs every 15 minutes" if loaded else "installed but not loaded"
+
+
+def _plist_is_ours(paths):
+    try:
+        with open(paths.plist, "rb") as f:
+            args = plistlib.load(f).get("ProgramArguments", [])
+    except (OSError, plistlib.InvalidFileException):
+        return False
+    return paths.installed_script in args
+
+
+# ---------------------------------------------------------------- commands
+
+def load_state(paths):
+    return read_json(paths.state, {}) or {}
+
+
+def require_setup(paths):
+    config = read_json(paths.config)
+    state = load_state(paths)
+    if config is None or not os.path.exists(paths.key) or not state.get("bridge_id"):
+        raise BridgeError("Demeter Bridge is not set up on this Mac. Run: demeter_bridge.py setup")
+    return config, state
+
+
+def computer_name():
+    try:
+        result = subprocess.run(["scutil", "--get", "ComputerName"], capture_output=True,
+                                text=True, timeout=5)
+        name = result.stdout.strip()
+        if result.returncode == 0 and name:
+            return name
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return "Mac"
+
+
+def deliver_pairing(paths, config, state):
+    os.makedirs(paths.outbox, exist_ok=True)
+    pairing = build_pairing(state["bridge_id"], config["name"], public_key_der(paths.key),
+                            state["created_at"])
+    local = os.path.join(paths.outbox, PAIRING_FILE)
+    write_json(local, pairing)
+    result = deliver(config, [(PAIRING_FILE, local)])
+    state["pairing_delivered"] = result["status"] == "delivered"
+    write_json(paths.state, state)
+    log(paths, f"pairing file: {result['status']}: {result['detail']}")
+    return pairing, result
+
+
+def print_pairing(pairing, result):
+    print()
+    print(f"    Fingerprint  {fingerprint(pairing['key_id'])}")
+    print()
+    if result["status"] == "delivered":
+        print(f"Pairing file: {result['detail']}")
+    else:
+        print(f"Pairing file not delivered yet ({result['detail']}) It is retried on every run.")
+    print("Next: pair this Mac in Demeter and check the phone shows exactly this fingerprint.")
+
+
+def cmd_setup(args, paths):
+    if args.carrier == "folder" and not args.folder:
+        raise BridgeError("--carrier folder needs --folder PATH.")
+    os.makedirs(paths.state_dir, mode=0o700, exist_ok=True)
+    os.makedirs(paths.log_dir, exist_ok=True)
+    state = load_state(paths)
+    previous = read_json(paths.config, {}) or {}
+    if args.rekey or not os.path.exists(paths.key):
+        generate_key(paths.key)
+        state["created_at"] = int(time.time())
+        state["pairing_delivered"] = False
+        log(paths, "replaced the signing key; re-pair the phone" if args.rekey
+            else "created a signing key")
+    state.setdefault("bridge_id", str(uuid.uuid4()))
+    state.setdefault("seq", 0)
+    state.setdefault("created_at", int(time.time()))
+    folder = os.path.abspath(os.path.expanduser(args.folder)) if args.folder else None
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    config = {
+        "name": args.name or previous.get("name") or computer_name(),
+        "carrier": args.carrier,
+        "device": args.device,
+        "folder": folder,
+        "enable_claude": args.enable_claude,
+        # Resolved now, from the interactive PATH, because launchd's PATH is bare.
+        "codex_path": find_tool("codex"),
+        "claude_path": find_tool("claude") if args.enable_claude else None,
+        "adb_path": find_tool("adb", preferred=[SDK_ADB]) if args.carrier == "adb" else None,
+    }
+    write_json(paths.config, config)
+    write_json(paths.state, state)
+    log(paths, f"setup: carrier {config['carrier']}, claude {'on' if config['enable_claude'] else 'off'}")
+    if not args.no_launchagent:
+        install_launchagent(paths)
+        log(paths, f"LaunchAgent {LABEL} loaded")
+    pairing, result = deliver_pairing(paths, config, state)
+    print(f'Demeter Bridge is set up as "{config["name"]}".')
+    print_pairing(pairing, result)
+    if args.no_launchagent:
+        print("No LaunchAgent installed: run 'demeter_bridge.py run' yourself to send a snapshot.")
+    else:
+        print("Snapshots are sent every 15 minutes. Check with: demeter_bridge.py status")
+    return 0
+
+
+def cmd_run(args, paths, sessions_dir=None):
+    config, state = require_setup(paths)
+    with open(paths.lock, "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            log(paths, "run skipped: another run is in progress")
+            return 0
+        state = load_state(paths)
+        windows, collectors = collect_all(config, state, paths, sessions_dir)
+        state["seq"] = int(state.get("seq", 0)) + 1
+        write_json(paths.state, state)  # persisted before signing so a seq is never reused
+        payload = build_payload(state["bridge_id"], state["seq"], int(time.time()), windows,
+                                collectors)
+        spki = public_key_der(paths.key)
+        envelope = build_envelope(paths.key, key_id_of(spki), encode_payload(payload))
+        os.makedirs(paths.outbox, exist_ok=True)
+        files = []
+        if not state.get("pairing_delivered"):
+            pairing_path = os.path.join(paths.outbox, PAIRING_FILE)
+            write_json(pairing_path, build_pairing(state["bridge_id"], config["name"], spki,
+                                                   state["created_at"]))
+            files.append((PAIRING_FILE, pairing_path))
+        snapshot_path = os.path.join(paths.outbox, SNAPSHOT_FILE)
+        write_json(snapshot_path, envelope)
+        files.append((SNAPSHOT_FILE, snapshot_path))
+        result = deliver(config, files)
+        if result["status"] == "delivered" and len(files) == 2:
+            state["pairing_delivered"] = True
+        state["last_run"] = {"at": payload["issued_at"], "seq": payload["seq"],
+                             "windows": windows, "collectors": collectors}
+        state["last_delivery"] = dict(result, at=int(time.time()))
+        write_json(paths.state, state)
+    health_text = ", ".join(f"{c['id']} {c['status']}" for c in collectors)
+    summary = (f"run #{payload['seq']}: {len(windows)} window(s); {health_text}; "
+               f"{result['status']}: {result['detail']}")
+    log(paths, summary)
+    if sys.stdout.isatty():
+        print(summary)
+    return 0
+
+
+def cmd_pair(args, paths):
+    config, state = require_setup(paths)
+    pairing, result = deliver_pairing(paths, config, state)
+    print(f'Demeter Bridge "{config["name"]}"')
+    print_pairing(pairing, result)
+    return 0
+
+
+def _when(epoch):
+    if not epoch:
+        return "never"
+    moment = datetime.fromtimestamp(epoch)
+    minutes = int((time.time() - epoch) // 60)
+    ago = "just now" if minutes < 1 else (f"{minutes} min ago" if minutes < 120
+                                          else f"{minutes // 60} h ago")
+    return f"{moment.strftime('%a %d %b %H:%M')} ({ago})"
+
+
+def describe_window(w):
+    minutes = w.get("window_minutes")
+    length = {300: "5-hour", 10080: "weekly"}.get(minutes, f"{minutes}-minute" if minutes
+                                                   else "length unknown")
+    used = "usage unknown" if w.get("used_percent") is None else f"{w['used_percent']:g}% used"
+    resets = (f"resets {datetime.fromtimestamp(w['resets_at']).strftime('%a %d %b %H:%M')}"
+              if w.get("resets_at") else "no reset time given")
+    return f"{w['provider']} {w['limit_id']} {length}: {used}, {resets} [{w['feed']}]"
+
+
+def cmd_status(args, paths):
+    config, state = require_setup(paths)
+    key_id = key_id_of(public_key_der(paths.key))
+    carrier = config.get("carrier", "adb")
+    if carrier == "folder":
+        target = config.get("folder")
+    else:
+        target = f"phone {config['device']}" if config.get("device") else "the one connected phone"
+    print(f"Demeter Bridge \"{config['name']}\"")
+    print(f"  Fingerprint    {fingerprint(key_id)}")
+    print(f"  Bridge id      {state['bridge_id']}")
+    print(f"  Carrier        {carrier} -> {target}")
+    print(f"  LaunchAgent    {launchagent_state(paths)}")
+    last_run = state.get("last_run") or {}
+    print(f"  Last run       {_when(last_run.get('at'))}"
+          + (f", snapshot #{last_run['seq']}" if last_run.get("seq") else ""))
+    last = state.get("last_delivery")
+    if last:
+        print(f"  Last delivery  {last['status']} {_when(last.get('at'))}: {last['detail']}")
+    print("  Pairing file   " + ("delivered" if state.get("pairing_delivered")
+                                 else "not delivered yet; retried on every run"))
+    if last_run:
+        print("  Collectors")
+        for c in last_run.get("collectors", []):
+            print(f"    {c['id']:<14} {c['status']}" + (f": {c['detail']}" if c.get("detail") else ""))
+        print("  Windows")
+        for w in last_run.get("windows", []) or []:
+            print(f"    {describe_window(w)}")
+        if not last_run.get("windows"):
+            print("    none in the last snapshot")
+    print(f"  Log            {paths.log}")
+    return 0
+
+
+def cmd_uninstall(args, paths):
+    if os.path.exists(paths.plist):
+        if _plist_is_ours(paths):
+            _launchctl("bootout", f"gui/{os.getuid()}/{LABEL}")
+            os.remove(paths.plist)
+            print(f"Removed the LaunchAgent {LABEL}.")
+        else:
+            print(f"Left {paths.plist} alone: it runs a bridge from a different folder.")
+    else:
+        print("No LaunchAgent was installed.")
+    if os.path.exists(paths.installed_script):
+        os.remove(paths.installed_script)
+    if args.purge:
+        shutil.rmtree(paths.state_dir, ignore_errors=True)
+        shutil.rmtree(paths.log_dir, ignore_errors=True)
+        print("Deleted the signing key, state and log. The phone must pair again after a new setup.")
+    elif os.path.exists(paths.key):
+        log(paths, "uninstalled; key kept")
+        print(f"Kept the signing key in {paths.state_dir} so the phone stays paired after a "
+              "reinstall. Add --purge to delete it.")
+    return 0
+
+
+def build_parser():
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--home", help="keep key, state and log in this folder (for tests)")
+    parser = argparse.ArgumentParser(
+        prog="demeter_bridge.py",
+        description="Reads AI usage limits on this Mac and hands Demeter a signed snapshot.")
+    sub = parser.add_subparsers(dest="command", metavar="command")
+    sub.required = True
+    setup = sub.add_parser("setup", parents=[common], help="create the key, configure, schedule")
+    setup.add_argument("--name", help="name shown on the phone (default: this Mac's name)")
+    setup.add_argument("--device", help="adb serial of the phone (default: the one connected)")
+    setup.add_argument("--carrier", choices=["adb", "folder"], default="adb")
+    setup.add_argument("--folder", help="destination folder for --carrier folder")
+    setup.add_argument("--enable-claude", action="store_true",
+                       help="also read Claude Code's usage report (at most hourly)")
+    setup.add_argument("--no-launchagent", action="store_true",
+                       help="do not schedule runs; run it yourself")
+    setup.add_argument("--rekey", action="store_true",
+                       help="replace the signing key (the phone must pair again)")
+    setup.set_defaults(func=cmd_setup)
+    sub.add_parser("run", parents=[common], help="collect, sign and deliver one snapshot") \
+        .set_defaults(func=cmd_run)
+    sub.add_parser("pair", parents=[common], help="re-deliver the pairing file") \
+        .set_defaults(func=cmd_pair)
+    sub.add_parser("status", parents=[common], help="show pairing, schedule and last run") \
+        .set_defaults(func=cmd_status)
+    uninstall = sub.add_parser("uninstall", parents=[common], help="remove the LaunchAgent")
+    uninstall.add_argument("--purge", action="store_true",
+                           help="also delete the signing key, state and log")
+    uninstall.set_defaults(func=cmd_uninstall)
+    return parser
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    paths = Paths(args.home)
+    try:
+        return args.func(args, paths)
+    except BridgeError as e:
+        if os.path.isdir(paths.state_dir):
+            log(paths, f"{args.command} failed: {e}")
+        print(f"demeter-bridge: {e}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

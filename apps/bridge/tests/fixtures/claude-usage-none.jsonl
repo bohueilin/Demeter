@@ -1,0 +1,3 @@
+{"type":"system","subtype":"init","claude_code_version":"2.1.325","permissionMode":"default"}
+{"type":"assistant","message":{"model":"<synthetic>","role":"assistant","type":"message","content":[{"type":"text","text":"Total cost:            $0.0000\nTotal duration (API):  0s\nTotal duration (wall): 0s\n"}]}}
+{"type":"result","subtype":"success","is_error":false,"num_turns":0,"result":"Total cost:            $0.0000","total_cost_usd":0}
