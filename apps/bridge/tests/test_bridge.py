@@ -169,9 +169,10 @@ class NormaliseTests(unittest.TestCase):
             [window] = bridge.codex_windows_from_rate_limits(result, 100)
             self.assertIsNone(window["resets_at"], resets)
             self.assertEqual(window["used_percent"], 16.0)
-        result = {"rateLimits": {"primary": {"usedPercent": 16, "windowDurationMins": 1e300}}}
-        [window] = bridge.codex_windows_from_rate_limits(result, 100)
-        self.assertIsNone(window["window_minutes"])
+        for minutes in (1e300, 0.5):  # 0.5 used to truncate to 0, which the phone also drops
+            result = {"rateLimits": {"primary": {"usedPercent": 16, "windowDurationMins": minutes}}}
+            [window] = bridge.codex_windows_from_rate_limits(result, 100)
+            self.assertIsNone(window["window_minutes"], minutes)
 
     def test_rollout_collector_shares_the_codex_window_key(self):
         window = bridge.make_window("OPENAI", "codex-rollout", "codex", 10080, 1, 2, 3, None,

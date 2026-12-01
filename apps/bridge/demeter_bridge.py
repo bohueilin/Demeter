@@ -256,7 +256,7 @@ def epoch_seconds(value):
 
 
 def whole_minutes(value):
-    if not _is_number(value) or not 0 < value <= MAX_WINDOW_MINUTES:
+    if not _is_number(value) or not 1 <= value <= MAX_WINDOW_MINUTES:  # int(0.5) is 0: dropped
         return None
     return int(value)
 
