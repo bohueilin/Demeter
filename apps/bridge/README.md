@@ -85,7 +85,8 @@ the bridge skips emulators.
 ```
 
 `status` shows the paired name, the fingerprint, the schedule, the last run and delivery,
-each collector's health, and the windows in the last snapshot. The log is
+each collector's health, and the windows in the last snapshot, each with when it was read (a
+window whose reset has passed says so rather than showing a reset time). The log is
 `~/Library/Logs/DemeterBridge/bridge.log` and stays under 1 MB. To send a snapshot right
 away, use `run`. To re-send the pairing file and print the fingerprint again, use `pair`.
 
