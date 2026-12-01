@@ -524,11 +524,20 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Links (or re-links) a bridge window to [target]; a new account is made only if one is picked. */
-    fun linkBridgeWindow(question: BridgeInbox.Unlinked, target: BridgeInbox.LinkTarget) {
+    /**
+     * Links (or re-links) a bridge window to [target]; a new account is made only if one is picked.
+     * [seen] is the link the picker showed — null for a question not answered yet.
+     */
+    fun linkBridgeWindow(
+        question: BridgeInbox.Unlinked,
+        target: BridgeInbox.LinkTarget,
+        seen: com.demeter.app.data.BridgeWindowLinkEntity?,
+    ) {
         val app = getApplication<DemeterApp>()
         viewModelScope.launch {
-            CapturePass.exclusive { BridgeInbox.link(app, capture, question, target) }
+            CapturePass.exclusive { BridgeInbox.link(app, capture, question, target, seen) }
+            // The answered question goes now, not after the pass that fills its window in.
+            captureChanged()
             CapturePass.run(app, "manual")
             captureChanged()
         }
