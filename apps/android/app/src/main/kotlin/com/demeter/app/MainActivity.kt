@@ -53,6 +53,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Long screenshots ("Capture more") of Demeter can crash the app: the framework's
+        // scroll-capture connection may run its start callback after it was closed (NPE in
+        // ScrollCaptureConnection, reproduced under a monkey run). Ordinary screenshots are
+        // unaffected; only the scrolling capture of Demeter's own screens is turned off.
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            window.decorView.scrollCaptureHint = android.view.View.SCROLL_CAPTURE_HINT_EXCLUDE_DESCENDANTS
+        }
         pendingAccountId.value = extractAccountId(intent)
         pendingDestination.value = extractDestination(intent)
         sharedImage.value = extractSharedImage(intent)
