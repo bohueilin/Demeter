@@ -215,6 +215,16 @@ def clamp_percent(value):
     return float(min(100.0, max(0.0, value)))
 
 
+# The phone drops a whole window whose time is <= 0 or whose length exceeds Int.MAX_VALUE, and
+# status cannot print a date past the year 9999 (a day of margin for any local offset).
+MAX_EPOCH_S = 253402214399
+MAX_WINDOW_MINUTES = 2 ** 31 - 1
+
+
+def _plausible_epoch(seconds):
+    return seconds if 0 < seconds <= MAX_EPOCH_S else None
+
+
 def parse_iso(text):
     """ISO 8601 with an explicit zone -> epoch seconds. A time with no zone is ambiguous: None."""
     m = re.match(r"^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(\.\d+)?(Z|[+-]\d{2}:?\d{2})$",
@@ -224,15 +234,15 @@ def parse_iso(text):
     day, clock, _, zone = m.groups()
     try:
         moment = datetime.strptime(f"{day}T{clock}", "%Y-%m-%dT%H:%M:%S")
-    except ValueError:
+        if zone == "Z":
+            tz = timezone.utc
+        else:
+            digits = zone[1:].replace(":", "")
+            offset = timedelta(hours=int(digits[:2]), minutes=int(digits[2:]))
+            tz = timezone(offset if zone[0] == "+" else -offset)
+        return _plausible_epoch(int(moment.replace(tzinfo=tz).timestamp()))
+    except (ValueError, OverflowError):  # e.g. an offset of 24 hours or more
         return None
-    if zone == "Z":
-        tz = timezone.utc
-    else:
-        digits = zone[1:].replace(":", "")
-        offset = timedelta(hours=int(digits[:2]), minutes=int(digits[2:]))
-        tz = timezone(offset if zone[0] == "+" else -offset)
-    return int(moment.replace(tzinfo=tz).timestamp())
 
 
 def epoch_seconds(value):
@@ -242,11 +252,11 @@ def epoch_seconds(value):
         return None
     if value > 1e11:  # milliseconds: 1e11 seconds is the year 5138
         value = value / 1000.0
-    return int(value)
+    return _plausible_epoch(int(value))
 
 
 def whole_minutes(value):
-    if not _is_number(value) or value <= 0:
+    if not _is_number(value) or not 0 < value <= MAX_WINDOW_MINUTES:
         return None
     return int(value)
 
@@ -594,6 +604,8 @@ def pick_device(devices, configured):
             return configured, None
         if (configured, "unauthorized") in devices:
             return None, f"Phone {configured} has not allowed USB debugging from this Mac."
+        if (configured, "offline") in devices:
+            return None, f"Phone {configured} is connected but adb reports it offline."
         return None, f"Phone {configured} is not connected over adb."
     phones = [serial for serial in ready if not serial.startswith("emulator-")]
     if len(phones) == 1:
@@ -602,6 +614,8 @@ def pick_device(devices, configured):
         return None, f"{len(phones)} phones are connected; choose one with: setup --device SERIAL."
     if any(state == "unauthorized" for _, state in devices):
         return None, "A phone is connected but has not allowed USB debugging from this Mac."
+    if any(state == "offline" and not serial.startswith("emulator-") for serial, state in devices):
+        return None, "A phone is connected but adb reports it offline."
     return None, "No phone is connected over adb."
 
 
@@ -883,14 +897,27 @@ def _when(epoch):
     return f"{moment.strftime('%a %d %b %H:%M')} ({ago})"
 
 
-def describe_window(w):
+def _clock(epoch):
+    return datetime.fromtimestamp(epoch).strftime('%a %d %b %H:%M')
+
+
+def describe_window(w, now=None):
+    """A session-log or cached Claude reading can be days old and its window already over, so
+    each line says when it was read, and a past reset is never printed as an upcoming one."""
+    now = time.time() if now is None else now
     minutes = w.get("window_minutes")
     length = {300: "5-hour", 10080: "weekly"}.get(minutes, f"{minutes}-minute" if minutes
                                                    else "length unknown")
     used = "usage unknown" if w.get("used_percent") is None else f"{w['used_percent']:g}% used"
-    resets = (f"resets {datetime.fromtimestamp(w['resets_at']).strftime('%a %d %b %H:%M')}"
-              if w.get("resets_at") else "no reset time given")
-    return f"{w['provider']} {w['limit_id']} {length}: {used}, {resets} [{w['feed']}]"
+    resets_at = w.get("resets_at")
+    if not resets_at:
+        resets = "no reset time given"
+    elif resets_at <= now:
+        resets = f"that window ended {_clock(resets_at)}"
+    else:
+        resets = f"resets {_clock(resets_at)}"
+    read = f", read {_clock(w['observed_at'])}" if w.get("observed_at") else ""
+    return f"{w['provider']} {w['limit_id']} {length}: {used}, {resets}{read} [{w['feed']}]"
 
 
 def cmd_status(args, paths):

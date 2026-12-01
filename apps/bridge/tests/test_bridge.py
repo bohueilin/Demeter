@@ -158,6 +158,21 @@ class NormaliseTests(unittest.TestCase):
         self.assertIsNone(bridge.epoch_seconds(True))
         self.assertIsNone(bridge.epoch_seconds(float("nan")))
 
+    def test_impossible_reset_or_length_is_null_and_keeps_the_percent(self):
+        # The phone drops a whole window whose resets_at is <= 0 or above 9e15 (or whose
+        # window_minutes is above Int.MAX_VALUE), and status cannot print such a date; a bad
+        # offset used to crash the run outright.
+        for resets in ("0001-01-01T00:00:00Z", "1970-01-01T00:00:00Z", 10 ** 30,
+                       "2026-12-01T10:00:00+99:00"):
+            result = {"rateLimits": {"primary": {"usedPercent": 16, "windowDurationMins": 300,
+                                                 "resetsAt": resets}}}
+            [window] = bridge.codex_windows_from_rate_limits(result, 100)
+            self.assertIsNone(window["resets_at"], resets)
+            self.assertEqual(window["used_percent"], 16.0)
+        result = {"rateLimits": {"primary": {"usedPercent": 16, "windowDurationMins": 1e300}}}
+        [window] = bridge.codex_windows_from_rate_limits(result, 100)
+        self.assertIsNone(window["window_minutes"])
+
     def test_rollout_collector_shares_the_codex_window_key(self):
         window = bridge.make_window("OPENAI", "codex-rollout", "codex", 10080, 1, 2, 3, None,
                                     "codex-rollout", "observed")
@@ -417,6 +432,13 @@ class CarrierTests(TempCase):
         self.assertIn("not allowed USB debugging",
                       pick([("MYPIXEL", "unauthorized"), ("OTHER", "device")], "MYPIXEL")[1])
 
+    def test_offline_phone_is_not_reported_as_absent(self):
+        pick = bridge.pick_device
+        self.assertEqual(pick([("MYPIXEL", "offline")], "MYPIXEL"),
+                         (None, "Phone MYPIXEL is connected but adb reports it offline."))
+        self.assertEqual(pick([("A", "offline"), ("emulator-5554", "offline")], None),
+                         (None, "A phone is connected but adb reports it offline."))
+
     def test_configured_phone_absent_delivers_nothing(self):
         self.env(FAKE_ADB_DEVICES="OTHER:device")
         result = bridge.deliver_adb({"adb_path": FAKE_ADB, "device": "MYPIXEL"},
@@ -658,6 +680,19 @@ class CommandTests(TempCase):
         code, out = self.bridge("pair")
         self.assertEqual(code, 0)
         self.assertIn(bridge.fingerprint(key_id), out)
+
+    def test_status_dates_each_reading_and_never_shows_a_finished_window_as_resetting(self):
+        now = utc("2026-12-01T12:00:00")
+        clock = lambda epoch: datetime.fromtimestamp(epoch).strftime("%a %d %b %H:%M")  # noqa: E731
+        stale = bridge.make_window("OPENAI", "codex-rollout", "codex", 300, 80, now - 3600,
+                                   now - 3 * 86400, None, "codex-rollout", "observed")
+        text = bridge.describe_window(stale, now)
+        self.assertNotIn("resets", text)
+        self.assertIn(f"that window ended {clock(now - 3600)}", text)
+        self.assertIn(f"read {clock(now - 3 * 86400)}", text)
+        live = bridge.make_window("OPENAI", "codex", "codex", 300, 10, now + 3600, now, None,
+                                  "codex-app-server", "documented")
+        self.assertIn(f"resets {clock(now + 3600)}", bridge.describe_window(live, now))
 
     def test_launchagent_install_and_uninstall(self):
         paths, _ = self.setup_bridge("--carrier", "folder", "--folder", self.path("synced"))
