@@ -106,7 +106,7 @@ class UsageWidgetTest {
     // --- Which accounts get a row ---
 
     @Test
-    fun accountsAreOrderedByNeed() {
+    fun liveFiguresComeBeforeAccountsThatNeedACheck() {
         val windows = mapOf(
             "healthy" to listOf(window("healthy", CapacityState.Known(80), resetAt = now.plus(Duration.ofDays(5)))),
             "usedUp" to listOf(window("usedUp", CapacityState.Exhausted)),
@@ -116,7 +116,8 @@ class UsageWidgetTest {
         )
         val accounts = listOf("healthy", "usedUp", "nothing", "urgent", "passed", "soon").map(::account)
         assertEquals(
-            listOf("urgent", "soon", "passed", "nothing", "healthy", "usedUp"),
+            // At risk first, then live figures, then accounts Demeter can't vouch for right now.
+            listOf("urgent", "soon", "healthy", "usedUp", "passed", "nothing"),
             UsageWidget.byNeed(accounts, windows, now).map { it.id },
         )
     }

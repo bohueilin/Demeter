@@ -79,7 +79,7 @@ fun ReviewScreen(viewModel: DemeterViewModel, onBack: () -> Unit) {
         val message = when (outcome) {
             is ReviewOutcome.NothingNewer -> {
                 val name = accounts.firstOrNull { it.id == outcome.accountId }?.nickname ?: "That account"
-                "Nothing changed — $name already has newer numbers than this screenshot."
+                "Nothing changed — $name already has these numbers or newer ones."
             }
             ReviewOutcome.AccountLimit ->
                 provider?.let { "You already track $MAX_ACCOUNTS_PER_PROVIDER ${it.displayLabel} accounts." } ?: return

@@ -125,9 +125,11 @@ object UsageWidget {
     internal fun moreLabel(hidden: Int) = "+$hidden more in Demeter"
 
     /**
-     * Capacity about to be lost first, then accounts whose figure Demeter can't vouch for
-     * (reset passed, new cycle, nothing recorded), then healthy ones, then used-up ones —
-     * so the rows a small widget has go to the accounts worth a look. Ties keep their order.
+     * Capacity about to be lost first, then accounts with a live figure (healthy, then used up),
+     * then those Demeter can't vouch for right now (reset passed, new cycle, nothing recorded).
+     * The widget answers "what remains?", so live numbers outrank reminders to check — the
+     * Quick Settings tile is the shortcut to the account that most needs a look. Ties keep
+     * their order.
      */
     internal fun byNeed(
         accounts: List<MonitoredAccount>,
@@ -136,14 +138,14 @@ object UsageWidget {
     ): List<MonitoredAccount> {
         val headline = accounts.associate { it.id to headlineWindow(windows[it.id].orEmpty()) }
         fun rank(a: MonitoredAccount): Int {
-            val w = headline[a.id] ?: return 3
+            val w = headline[a.id] ?: return 5
             return when (DashboardPolicy.usageAxis(w, now)) {
                 UsageAxis.URGENT -> 0
                 UsageAxis.USE_SOON -> 1
-                UsageAxis.RESET_PASSED -> 2
-                UsageAxis.UNKNOWN -> 3
-                UsageAxis.HEALTHY -> 4
-                UsageAxis.EXHAUSTED -> 5
+                UsageAxis.HEALTHY -> 2
+                UsageAxis.EXHAUSTED -> 3
+                UsageAxis.RESET_PASSED -> 4
+                UsageAxis.UNKNOWN -> 5
             }
         }
         return accounts.sortedWith(

@@ -406,7 +406,7 @@ class DemeterRepository(
             } else {
                 logEvent(
                     accountId, null, "import_skipped_newer",
-                    "A screenshot from Review changed nothing: this account already had newer numbers.",
+                    "A screenshot from Review changed nothing: this account already had those numbers or newer ones.",
                 )
                 ReviewOutcome.NothingNewer(accountId)
             }
