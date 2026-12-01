@@ -8,11 +8,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -86,19 +89,20 @@ fun AddAccountScreen(
             Text("Choose a provider", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
             Spacer(Modifier.height(12.dp))
             // Three per row keeps every tile large enough to read at a glance; a short last
-            // row is padded so tiles never stretch to fill it.
+            // row is padded so tiles never stretch to fill it. A row is as tall as its tallest
+            // tile, so a name that wraps at a large font size grows the row instead of clipping.
             Provider.entries.chunked(3).forEachIndexed { rowIndex, rowProviders ->
                 if (rowIndex > 0) Spacer(Modifier.height(12.dp))
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
                 ) {
                     rowProviders.forEach { p ->
                         ProviderCard(
                             provider = p,
                             selected = provider == p,
                             onClick = { provider = p },
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
                         )
                     }
                     repeat(3 - rowProviders.size) { Spacer(Modifier.weight(1f)) }
@@ -159,7 +163,7 @@ private fun ProviderCard(
     Card(
         onClick = onClick,
         modifier = modifier
-            .height(136.dp)
+            .heightIn(min = 136.dp)
             .semantics {
                 this.selected = selected
                 this.role = Role.RadioButton

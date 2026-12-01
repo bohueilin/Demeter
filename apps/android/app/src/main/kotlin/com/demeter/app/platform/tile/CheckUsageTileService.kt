@@ -29,7 +29,11 @@ class CheckUsageTileService : TileService() {
     @Volatile
     private var target: MonitoredAccount? = null
 
+    /** Whether the panel is showing the tile. Read and written on the main thread only. */
+    private var listening = false
+
     override fun onStartListening() {
+        listening = true
         val app = applicationContext as DemeterApp
         app.appScope.launch {
             val now = Instant.now()
@@ -49,23 +53,45 @@ class CheckUsageTileService : TileService() {
                 ),
             )
             target = pick
-            val subtitle = pick?.let { acct ->
+            val detail = pick?.let { acct ->
                 val w = headlineWindow(windows[acct.id].orEmpty())
                 if (w == null) acct.nickname else "${acct.nickname} · ${TimeFormat.agoPhrase(w.observedAt, now)}"
             } ?: "No accounts yet"
             withContext(Dispatchers.Main) {
+                // Quick Settings also opens over the lock screen. Like the notifications, the tile
+                // keeps the nickname off it; the panel calls this again when it next opens unlocked.
+                // A result that arrives after the panel closed would outlive it, so it shows none.
+                val hideDetail = isLocked || !listening
                 qsTile?.apply {
                     label = "Check usage"
                     state = if (pick != null) Tile.STATE_INACTIVE else Tile.STATE_UNAVAILABLE
-                    if (Build.VERSION.SDK_INT >= 29) this.subtitle = subtitle
+                    if (Build.VERSION.SDK_INT >= 29) subtitle = if (hideDetail) null else detail
                     updateTile()
                 }
             }
         }
     }
 
-    @SuppressLint("StartActivityAndCollapseDeprecated")
+    override fun onStopListening() {
+        listening = false
+        // The tile keeps its last look while the panel is closed (Android 12+ even saves it
+        // across restarts) and shows it the next time Quick Settings opens, over the lock screen
+        // too, before onStartListening can change it. So the nickname goes when the panel closes.
+        if (Build.VERSION.SDK_INT >= 29) {
+            qsTile?.apply {
+                subtitle = null
+                updateTile()
+            }
+        }
+    }
+
     override fun onClick() {
+        // The usage page opens behind the lock screen otherwise.
+        if (isLocked) unlockAndRun { open() } else open()
+    }
+
+    @SuppressLint("StartActivityAndCollapseDeprecated")
+    private fun open() {
         val account = target
         val intent = if (account != null) {
             ProviderLinks.viewIntent(ProviderLinks.usageUrl(account.provider))

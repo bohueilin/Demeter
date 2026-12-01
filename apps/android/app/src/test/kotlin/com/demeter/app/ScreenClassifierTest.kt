@@ -97,16 +97,21 @@ class ScreenClassifierTest {
 
     @Test
     fun demetersOwnScreensAreNotUsageScreens() {
-        listOf(Screens.demeterImport, Screens.demeterAccount, Screens.demeterToday).forEach { screen ->
+        Screens.demeterOwn.forEach { screen ->
             val r = ScreenClassifier.classify(screen)
             assertFalse("signals: ${r.signals}", r.isUsageScreen)
             assertNull(r.provider)
             assertTrue(r.signals.toString(), r.signals.single().startsWith("Demeter's own screen"))
         }
-        // The providers' own wording is not mistaken for Demeter's.
-        listOf(Screens.claude, Screens.gemini, Screens.geminiUk, Screens.chatgpt, Screens.perplexity, Screens.muse)
-            .forEach { assertTrue(ScreenClassifier.classify(it).isUsageScreen) }
+        // The providers' own wording is not mistaken for Demeter's, including Codex's terminal,
+        // which puts the reset right after "% left" in parentheses.
+        val codexTerminal = listOf(line("Codex", 200, 200), line("5h limit: 62% left (resets 15:50)", 400, 300))
+        listOf(Screens.claude, Screens.gemini, Screens.geminiUk, Screens.chatgpt, Screens.perplexity, Screens.muse, Screens.codex, codexTerminal)
+            .forEach { assertTrue(ScreenClassifier.classify(it).signals.toString(), ScreenClassifier.classify(it).isUsageScreen) }
     }
+
+    @Test
+    fun codexScreenIsClearlyOpenAi() = assertClearly(Provider.OPENAI, Screens.codex)
 
     @Test
     fun anotherAppsOwnWordsMakeItLow() {

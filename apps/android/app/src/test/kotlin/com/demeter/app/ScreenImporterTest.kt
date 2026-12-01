@@ -6,6 +6,7 @@ import com.demeter.app.data.ScreenClassifier.Confidence.LOW
 import com.demeter.app.data.ScreenImporter
 import com.demeter.app.platform.OcrLine
 import com.demeter.domain.model.Provider
+import com.demeter.domain.model.WindowKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -111,8 +112,29 @@ class ScreenImporterTest {
 
     @Test
     fun screenshotsOfDemeterItselfGiveNothing() {
-        listOf(Screens.demeterImport, Screens.demeterAccount, Screens.demeterToday)
-            .forEach { assertNull(analyze(it, "2026-11-30T17:00:00Z")) }
+        Screens.demeterOwn.forEachIndexed { i, screen ->
+            assertNull("screen #$i: ${screen.first().text}", analyze(screen, "2026-11-30T17:00:00Z"))
+        }
+    }
+
+    @Test
+    fun codexScreenAppliesWithItsFiveHourWindowAsASession() {
+        val c = analyze(Screens.codex, "2026-11-30T14:00:00Z")
+        assertAutomatic(Provider.OPENAI, c)
+        assertEquals(
+            listOf(WindowKind.SESSION, WindowKind.WEEKLY),
+            c!!.windows.map { it.kind },
+        )
+    }
+
+    @Test
+    fun aFiveHourResetDaysAwayGoesToReview() {
+        // Two days out is fine for a weekly window but impossible for a 5-hour one: a misread.
+        val misread = Screens.codex.map { if (it.text == "Resets 3:50 PM") line("Resets Dec 2, 2026 3:50 PM", 190, 470) else it }
+        assertEquals(
+            "The reset for 5 hour usage limit is further off than a session window allows.",
+            reasonFor(misread, "2026-11-30T14:00:00Z"),
+        )
     }
 
     // --- Usage screens a person should look at first ---

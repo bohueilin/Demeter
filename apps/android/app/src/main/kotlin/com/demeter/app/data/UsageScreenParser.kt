@@ -297,6 +297,9 @@ object UsageScreenParser {
     private fun isUnusedLine(t: String) =
         t.contains("haven't used", ignoreCase = true) || t.contains("havent used", ignoreCase = true)
 
+    // "5 hour", "5-hour", "5h": a span of hours, never part of a model name like "GPT-4o".
+    private val HOUR_SPAN = Regex("""\b\d+[\s-]*(?:hours?|hrs?|h)\b""", RegexOption.IGNORE_CASE)
+
     private fun kindFor(label: String): WindowKind = when {
         label.contains("session", ignoreCase = true) -> WindowKind.SESSION
         // Gemini's "Current usage" is the short rolling window that resets daily.
@@ -304,6 +307,9 @@ object UsageScreenParser {
         label.contains("week", ignoreCase = true) -> WindowKind.WEEKLY
         label.contains("month", ignoreCase = true) -> WindowKind.MONTHLY
         label.contains("credit", ignoreCase = true) -> WindowKind.CREDITS
+        // Codex's "5 hour usage limit" is the short window: as WEEKLY it would get a week's
+        // freshness, weekly reminders and an 8-day bound on how far off its reset may be.
+        HOUR_SPAN.containsMatchIn(label) -> WindowKind.SESSION
         // "All models" / model-specific rows live under Weekly limits on Claude.
         else -> WindowKind.WEEKLY
     }
