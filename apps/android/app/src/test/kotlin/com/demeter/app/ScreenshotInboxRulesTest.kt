@@ -172,4 +172,14 @@ class ScreenshotInboxRulesTest {
             .joinToString("") { "%02x".format(it) }
         assertNotEquals(plainSha256, one)
     }
+
+    @Test
+    fun `rows written by 2_0_0 are found under its plain SHA-256 key`() {
+        // FIPS 180-2, "abc". Missing these rows after the upgrade would read every file again,
+        // bringing back undone imports and discarded Review items.
+        assertEquals(
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            ScreenshotInbox.legacyLedgerKey("abc"),
+        )
+    }
 }

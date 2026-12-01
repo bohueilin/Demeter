@@ -163,7 +163,7 @@ object BridgeInbox {
         if (pairings.isEmpty() || pairingWaiting) return Result(pairingWaiting = pairingWaiting)
         val ledgerKey = ScreenshotInbox.ledgerKey(snapshotFile.documentId)
         // The same file bytes were already judged: re-opening them would only log a "replay".
-        if (inbox.ledgerEntry(SOURCE, ledgerKey)?.lastModifiedEpochMs == snapshotFile.lastModifiedMs) {
+        if (ScreenshotInbox.ledgerEntry(app.container.db, SOURCE, snapshotFile.documentId)?.lastModifiedEpochMs == snapshotFile.lastModifiedMs) {
             return Result(pairingWaiting = pairingWaiting)
         }
         val json = FolderGrants.readText(app, snapshotFile.uri) ?: return Result(pairingWaiting = pairingWaiting)

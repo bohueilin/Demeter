@@ -281,7 +281,8 @@ class DemeterRepository(
      * created the window) — but only while the import's reading is still the window's
      * latest. A window that newer evidence has replaced since is left alone, so a late tap
      * on an old notification never brings back an older reading (see [ImportEvidence.undoRow]).
-     * Returns false if it was already undone, does not exist, or its account is gone.
+     * Returns false, changing nothing, if it was already undone, does not exist, its account is
+     * gone, or newer evidence has replaced it on every window.
      */
     suspend fun undoImport(importId: String): Boolean = db.withTransaction {
         val inbox = db.inboxDao()
@@ -307,11 +308,12 @@ class DemeterRepository(
                 restored++
             }
         }
+        // Nothing to take back: the import stays as it was, so the caller can say so truthfully.
+        if (restored == 0) return@withTransaction false
         // Listing the copies too keeps this reading out of every window's reset history.
         inbox.upsertImportRecord(record.copy(undone = true, evidenceRowIdsCsv = takenBack.sorted().joinToString(",")))
         val message = when {
             kept == 0 -> "Automatic import undone: ${record.summary}."
-            restored == 0 -> "Automatic import undone: ${record.summary}. Nothing on screen changed — newer numbers had already replaced it."
             else -> "Automatic import partly undone: ${record.summary}. " +
                 "$kept window${if (kept == 1) "" else "s"} kept the newer numbers recorded since."
         }

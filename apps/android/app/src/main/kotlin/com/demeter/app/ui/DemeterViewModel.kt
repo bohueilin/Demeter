@@ -564,16 +564,21 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Screenshot imports since [sinceEpochSec] that can still be undone, newest first: not
-     * undone yet, and no newer reading has replaced any of theirs.
+     * Screenshot imports since [sinceEpochSec] that Undo would still change, newest first,
+     * each dated by when its numbers were read.
      */
-    fun recentAutomaticUpdates(sinceEpochSec: Long): kotlinx.coroutines.flow.Flow<List<com.demeter.app.data.RecentImportRow>> =
+    fun recentAutomaticUpdates(sinceEpochSec: Long): kotlinx.coroutines.flow.Flow<List<com.demeter.app.platform.capture.ImportUndo.Recent>> =
         kotlinx.coroutines.flow.combine(
             container.db.recentImportsDao().notUndoneSince(sinceEpochSec),
             container.db.evidenceDao().latestWindows(),
-        ) { rows, latest ->
-            val latestRowIds = latest.mapTo(HashSet()) { it.rowId }
-            rows.filter { com.demeter.app.platform.capture.ImportUndo.stillLatest(it.evidenceRowIdsCsv, latestRowIds) }
+        ) { imports, latest ->
+            val evidence = container.db.evidenceDao()
+            val written = imports.flatMap { com.demeter.app.data.ImportEvidence.rowIds(it.evidenceRowIdsCsv) }
+                .mapNotNull { evidence.byRowId(it) }
+                .associateBy { it.rowId }
+            com.demeter.app.platform.capture.ImportUndo.undoable(
+                imports, written, latest.associateBy { it.windowId }, repo.latestWindowsOnce(),
+            )
         }
 
     /**

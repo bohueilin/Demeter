@@ -20,7 +20,7 @@ data class RecentImportRow(
 @Dao
 interface RecentImportsDao {
     // Inner join: an import into an account that has since been deleted has nothing to undo.
-    // Imports a newer reading has replaced are filtered out by ImportUndo.stillLatest.
+    // Imports a newer reading has replaced are filtered out by ImportUndo.undoable.
     @Query(
         """SELECT r.importId, r.createdAtEpochSec, r.summary, a.nickname, r.evidenceRowIdsCsv
            FROM import_records r
@@ -29,4 +29,11 @@ interface RecentImportsDao {
            ORDER BY r.createdAtEpochSec DESC""",
     )
     fun notUndoneSince(sinceEpochSec: Long): Flow<List<RecentImportRow>>
+
+    /**
+     * Moves an inbox ledger row from its 2.0.0 key to the current one (see
+     * ScreenshotInbox.ledgerEntry). Returns the number of rows moved: 0 or 1.
+     */
+    @Query("UPDATE inbox_ledger SET documentId = :key WHERE source = :source AND documentId = :legacyKey")
+    suspend fun rekeyLedger(source: String, legacyKey: String, key: String): Int
 }
