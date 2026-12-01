@@ -27,6 +27,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,6 +49,7 @@ import com.demeter.app.platform.capture.BridgeInbox
 import com.demeter.app.platform.capture.FolderGrants
 import com.demeter.app.ui.DemeterViewModel
 import com.demeter.domain.model.Provider
+import kotlinx.coroutines.launch
 import java.time.Duration
 import java.time.Instant
 
@@ -70,7 +72,14 @@ internal fun BridgeSection(viewModel: DemeterViewModel) {
     val unlinked = remember(version) { BridgeInbox.decodeUnlinked(viewModel.capture.bridgeUnlinkedJson) }
         .filter { q -> pairings.any { it.bridgeId == q.bridgeId } }
     var proposal by remember { mutableStateOf<PairingProposal?>(null) }
-    LaunchedEffect(version, tree, pairings) { proposal = viewModel.loadBridgeProposal() }
+    // "Check again" found nothing. Cleared once a pairing file shows up, so the line never
+    // sits under (or, after "Not now", returns without) a fingerprint card that proves otherwise.
+    var nothingYet by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(version, tree, pairings) {
+        proposal = viewModel.loadBridgeProposal()
+        if (proposal != null) nothingYet = false
+    }
     var checkResult by remember { mutableStateOf<String?>(null) }
     var changing by remember { mutableStateOf<String?>(null) } // windowKey whose link is being changed
     var confirmUnpair by remember { mutableStateOf<BridgePairingEntity?>(null) }
@@ -192,13 +201,23 @@ internal fun BridgeSection(viewModel: DemeterViewModel) {
     if (pairings.isEmpty() && proposal == null) {
         StatusLine(ok = false, text = "Waiting for your Mac — run setup, then come back here")
         Spacer(Modifier.height(6.dp))
-        // When the pairing file arrives the fingerprint card replaces this line, so a result
-        // shown here always means nothing came.
         TextButton(onClick = {
             viewModel.runCaptureNow {
-                checkResult = "Nothing from your Mac yet. Is this phone connected to it with USB debugging allowed?"
+                // Look for the pairing file before saying nothing came, so the line can't flash
+                // (and be read aloud) just before the fingerprint card replaces it.
+                scope.launch {
+                    proposal = viewModel.loadBridgeProposal()
+                    nothingYet = proposal == null
+                }
             }
         }) { Text("Check again") }
+        if (nothingYet) {
+            Text(
+                "Nothing from your Mac yet. Is this phone connected to it with USB debugging allowed?",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
     }
 
     pairings.forEach { pairing ->
@@ -263,15 +282,15 @@ internal fun BridgeSection(viewModel: DemeterViewModel) {
             TextButton(onClick = { viewModel.runCaptureNow { checkResult = it } }) { Text("Check now") }
             TextButton(onClick = { confirmTurnOff = true }) { Text("Turn off") }
         }
+        checkResult?.let {
+            Text(
+                it,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
     } else {
         TextButton(onClick = { confirmTurnOff = true }) { Text("Turn off") }
-    }
-    checkResult?.let {
-        Text(
-            it,
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-        )
     }
 
     unlinked.forEach { q ->
@@ -330,8 +349,12 @@ private fun LinkPicker(
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         Button(
             onClick = {
-                sent = true
-                picked?.let(onLink)
+                // Checked here too: a second tap can land before the disabled state is drawn.
+                val choice = picked
+                if (!sent && choice != null) {
+                    sent = true
+                    onLink(choice)
+                }
             },
             enabled = picked != null && !sent,
         ) {
