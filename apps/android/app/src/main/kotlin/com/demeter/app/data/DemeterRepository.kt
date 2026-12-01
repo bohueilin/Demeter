@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.time.Duration
 import java.time.Instant
+import java.time.ZoneId
 import java.util.UUID
 
 const val MAX_ACCOUNTS_PER_PROVIDER = 3
@@ -58,6 +59,7 @@ class DemeterRepository(
         observedAt = Instant.ofEpochSecond(observedAtEpochSec),
         source = SourceType.valueOf(source),
         confirmation = ConfirmationState.valueOf(confirmation),
+        resetTimeShown = resetTimeShown,
     )
 
     private fun ReminderRuleEntity.toDomain() = ReminderRule(
@@ -170,16 +172,18 @@ class DemeterRepository(
         observedAt: Instant = Instant.now(),
         confirmation: ConfirmationState = ConfirmationState.USER_EDITED,
         quiet: Boolean = false,
+        resetTimeShown: Boolean = true,
     ): String = recordEvidenceRow(
         accountId, windowId, label, kind, capacity, resetAt, duration, source, note,
-        observedAt, confirmation, quiet,
+        observedAt, confirmation, quiet, resetTimeShown,
     ).first
 
     /**
      * As [recordEvidence], also returning the inserted rowId so an automatic import can be
      * undone. [observedAt] is when the evidence was true (a screenshot's capture time, a
      * bridge snapshot's read time), never merely when Demeter processed it. [quiet] skips
-     * the "usage updated" audit line for unchanged background refreshes.
+     * the "usage updated" audit line for unchanged background refreshes. [resetTimeShown] is
+     * false when the screen gave only the reset's date ([resetAt] is then local midnight).
      */
     suspend fun recordEvidenceRow(
         accountId: String,
@@ -194,6 +198,7 @@ class DemeterRepository(
         observedAt: Instant = Instant.now(),
         confirmation: ConfirmationState = ConfirmationState.USER_EDITED,
         quiet: Boolean = false,
+        resetTimeShown: Boolean = true,
     ): Pair<String, Long> {
         val id = windowId ?: UUID.randomUUID().toString()
         val previous = windowId?.let { windowStateFor(it) }
@@ -217,6 +222,7 @@ class DemeterRepository(
                 source = source.name,
                 confirmation = confirmation.name,
                 note = note,
+                resetTimeShown = resetTimeShown,
             ),
         )
         if (!quiet) {
@@ -232,10 +238,12 @@ class DemeterRepository(
         }
         if (firstRow) addDefaultReminder(accountId, id, kind, label)
         // A fixed weekly reset that moved is worth saying out loud: projections now follow
-        // the new anchor, and the user should know why their countdown changed.
+        // the new anchor, and the user should know why their countdown changed. Two date-only
+        // readings compare by calendar date, so a daylight saving change is not a move.
         val prevReset = previous?.window?.resetAt
         if (previous != null && prevReset != null && resetAt != null) {
-            CyclePolicy.anchorShift(prevReset, previous.cadence, resetAt)?.let { shift ->
+            val dateOnly = !previous.window.resetTimeShown && !resetTimeShown
+            CyclePolicy.anchorShift(prevReset, previous.cadence, resetAt, dateOnly, ZoneId.systemDefault())?.let { shift ->
                 logEvent(
                     accountId, id, "reset_moved",
                     "${label}'s reset moved ${if (shift.isNegative) "earlier" else "later"} by " +
@@ -353,6 +361,7 @@ class DemeterRepository(
                 observedAt = capturedAt,
                 confirmation = confirmation,
                 quiet = true,
+                resetTimeShown = w.resetTimeShown,
             )
             written += rowId
             labels += when (capacity) {

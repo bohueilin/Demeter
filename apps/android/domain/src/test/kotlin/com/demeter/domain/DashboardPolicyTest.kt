@@ -14,6 +14,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 import java.time.Duration
 import java.time.Instant
+import java.time.ZoneId
 
 class DashboardPolicyTest {
 
@@ -46,6 +47,16 @@ class DashboardPolicyTest {
         assertEquals(UsageAxis.EXHAUSTED, DashboardPolicy.usageAxis(window(capacity = CapacityState.Known(0)), now))
         assertEquals(UsageAxis.UNKNOWN, DashboardPolicy.usageAxis(window(capacity = CapacityState.UnknownLimit()), now))
         assertEquals(UsageAxis.RESET_PASSED, DashboardPolicy.usageAxis(window(capacity = CapacityState.Known(40), resetIn = Duration.ofHours(-1)), now))
+    }
+
+    @Test
+    fun `a reset the screen gave only by date has not passed until that day is over`() {
+        val zone = ZoneId.of("America/New_York")
+        val midnight = Instant.parse("2026-07-12T04:00:00Z") // the screen said "resets on July 12"
+        val muse = window(capacity = CapacityState.Known(37), resetIn = null).copy(resetAt = midnight, resetTimeShown = false)
+        // 8 AM on July 12: it may reset any moment, so what is left is still at risk.
+        assertEquals(UsageAxis.URGENT, DashboardPolicy.usageAxis(muse, now, zone))
+        assertEquals(UsageAxis.RESET_PASSED, DashboardPolicy.usageAxis(muse, Instant.parse("2026-07-13T04:00:01Z"), zone))
     }
 
     @Test

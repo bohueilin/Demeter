@@ -64,6 +64,7 @@ import com.demeter.domain.reminder.ReminderPolicy
 import com.demeter.domain.reminder.ReminderRule
 import java.time.Duration
 import java.time.Instant
+import java.time.ZoneId
 import java.util.UUID
 
 /**
@@ -266,7 +267,7 @@ fun ReminderEditorScreen(
                 Column(Modifier.weight(1f)) {
                     Text("Quiet hours 22:00 – 07:00", style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        "Reminders shift to the morning, but never past 15 minutes before the reset.",
+                        "Warnings shift to the morning, but never past 15 minutes before the reset. A reset notice waits until quiet hours end.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -277,9 +278,18 @@ fun ReminderEditorScreen(
             Spacer(Modifier.height(20.dp))
             // Live preview: run the real delivery policy against current evidence.
             window?.let { w ->
+                // An "At reset"-only rule sends nothing but the reset notice, which ignores the
+                // threshold and the unknown-remaining setting: preview that, as it would arrive.
+                val atResetOnly = leads.none { it > 0 } && AT_RESET_LEAD_MINUTES in leads
+                val previewLead = if (atResetOnly) AT_RESET_LEAD_MINUTES else leads.filter { it > 0 }.minOrNull() ?: 60
+                val zone = ZoneId.systemDefault()
+                val previewAt = if (atResetOnly) maxOf(now, w.resetCertainBy(zone) ?: now) else now
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                     Column(Modifier.padding(12.dp)) {
-                        Text("If a reminder fired right now", style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            if (atResetOnly) "When the reset notice arrives" else "If a reminder fired right now",
+                            style = MaterialTheme.typography.labelMedium,
+                        )
                         Spacer(Modifier.height(6.dp))
                         val resetAt = w.resetAt
                         if (resetAt == null) {
@@ -289,9 +299,9 @@ fun ReminderEditorScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         } else {
-                            val previewLead = leads.filter { it > 0 }.minOrNull() ?: 60
                             val raw = state ?: return@Column
-                            when (val d = ReminderPolicy.evaluateAtDelivery(buildRule().copy(enabled = true), raw.window, raw.cadence, resetAt, previewLead, now)) {
+                            val rule = buildRule().copy(enabled = true)
+                            when (val d = ReminderPolicy.evaluateAtDelivery(rule, raw.window, raw.cadence, resetAt, previewLead, previewAt, zone)) {
                                 is DeliveryDecision.Deliver -> {
                                     val remaining = (w.capacity as? CapacityState.Known)?.remainingPercent
                                     val title = when (d.intent) {

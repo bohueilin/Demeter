@@ -20,6 +20,8 @@ import com.demeter.domain.model.UsageWindow
 import com.demeter.domain.reminder.DeliveryDecision
 import com.demeter.domain.reminder.ReminderIntent
 import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 object NotificationHelper {
 
@@ -28,6 +30,7 @@ object NotificationHelper {
     const val CHANNEL_CAPTURE = "automatic_updates"
     private const val NOTIFICATION_ID = 1001
     private const val CAPTURE_ID = 2001
+    private val RESET_DAY: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE, MMM d")
     const val TAG_REVIEW = "demeter:review"
 
     fun importTag(importId: String) = "demeter:import:$importId"
@@ -163,7 +166,12 @@ object NotificationHelper {
         cadence: ResetCadence,
     ) {
         val provider = account.provider
-        val resetPhrase = TimeFormat.untilPhrase(resetAt)
+        // A reset the screen gave only by date has no honest countdown: name the day instead.
+        val resetPhrase = if (window.resetTimeShown) {
+            TimeFormat.untilPhrase(resetAt)
+        } else {
+            "on " + RESET_DAY.format(resetAt.atZone(ZoneId.systemDefault()))
+        }
         val asOfPhrase = TimeFormat.agoPhrase(deliver.asOf)
         // The stored evidence names an earlier reset: this reminder is for a projected cycle.
         val projected = window.resetAt != resetAt
@@ -190,8 +198,15 @@ object NotificationHelper {
                     "${account.nickname}: ${window.label} period ended" to
                         "A fresh ${provider.displayLabel} allowance starts the next time you use it."
                 } else {
+                    // Delivery only says this once the reset has surely happened; for a date-only
+                    // reset that is the end of its day, which is why the note comes late.
                     "${account.nickname}: ${window.label} has reset" to
-                        "Your ${provider.displayLabel} allowance is back."
+                        if (window.resetTimeShown) {
+                            "Your ${provider.displayLabel} allowance is back."
+                        } else {
+                            "Your ${provider.displayLabel} allowance is back. The screen showed only the reset date, " +
+                                "so this note waited until that day was over."
+                        }
                 }
         }
         val action = if (deliver.intent == ReminderIntent.RESET_HAPPENED) {

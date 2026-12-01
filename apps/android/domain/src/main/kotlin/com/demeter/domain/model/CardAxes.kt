@@ -2,6 +2,7 @@ package com.demeter.domain.model
 
 import java.time.Duration
 import java.time.Instant
+import java.time.ZoneId
 
 /**
  * Card status is modeled as concurrent orthogonal axes, not one flat enum.
@@ -81,9 +82,10 @@ object DashboardPolicy {
     private val USE_SOON_HORIZON: Duration = Duration.ofHours(24)
     private const val MEANINGFUL_REMAINING_PERCENT = 20
 
-    fun usageAxis(window: UsageWindow, now: Instant): UsageAxis {
+    /** [zone] only matters for a date-only reset: it has passed once that local day is over. */
+    fun usageAxis(window: UsageWindow, now: Instant, zone: ZoneId = ZoneId.systemDefault()): UsageAxis {
         val resetAt = window.resetAt
-        if (resetAt != null && resetAt.isBefore(now)) return UsageAxis.RESET_PASSED
+        if (window.resetCertainBy(zone)?.isBefore(now) == true) return UsageAxis.RESET_PASSED
         return when (val cap = window.capacity) {
             is CapacityState.Exhausted -> UsageAxis.EXHAUSTED
             is CapacityState.UnknownLimit -> UsageAxis.UNKNOWN
