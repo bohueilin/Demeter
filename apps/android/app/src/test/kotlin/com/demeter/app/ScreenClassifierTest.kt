@@ -97,16 +97,19 @@ class ScreenClassifierTest {
 
     @Test
     fun demetersOwnScreensAreNotUsageScreens() {
-        listOf(Screens.demeterImport, Screens.demeterAccount, Screens.demeterToday).forEach { screen ->
+        Screens.demeterOwn.forEach { screen ->
             val r = ScreenClassifier.classify(screen)
             assertFalse("signals: ${r.signals}", r.isUsageScreen)
             assertNull(r.provider)
             assertTrue(r.signals.toString(), r.signals.single().startsWith("Demeter's own screen"))
         }
         // The providers' own wording is not mistaken for Demeter's.
-        listOf(Screens.claude, Screens.gemini, Screens.geminiUk, Screens.chatgpt, Screens.perplexity, Screens.muse)
+        listOf(Screens.claude, Screens.gemini, Screens.geminiUk, Screens.chatgpt, Screens.perplexity, Screens.muse, Screens.codex)
             .forEach { assertTrue(ScreenClassifier.classify(it).isUsageScreen) }
     }
+
+    @Test
+    fun codexScreenIsClearlyOpenAi() = assertClearly(Provider.OPENAI, Screens.codex)
 
     @Test
     fun anotherAppsOwnWordsMakeItLow() {

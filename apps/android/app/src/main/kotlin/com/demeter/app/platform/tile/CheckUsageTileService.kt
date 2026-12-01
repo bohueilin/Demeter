@@ -49,23 +49,31 @@ class CheckUsageTileService : TileService() {
                 ),
             )
             target = pick
-            val subtitle = pick?.let { acct ->
+            val detail = pick?.let { acct ->
                 val w = headlineWindow(windows[acct.id].orEmpty())
                 if (w == null) acct.nickname else "${acct.nickname} · ${TimeFormat.agoPhrase(w.observedAt, now)}"
             } ?: "No accounts yet"
             withContext(Dispatchers.Main) {
+                // Quick Settings also opens over the lock screen. Like the notifications, the tile
+                // keeps the nickname off it; the panel calls this again when it next opens unlocked.
+                val locked = isLocked
                 qsTile?.apply {
                     label = "Check usage"
                     state = if (pick != null) Tile.STATE_INACTIVE else Tile.STATE_UNAVAILABLE
-                    if (Build.VERSION.SDK_INT >= 29) this.subtitle = subtitle
+                    if (Build.VERSION.SDK_INT >= 29) subtitle = if (locked) null else detail
                     updateTile()
                 }
             }
         }
     }
 
-    @SuppressLint("StartActivityAndCollapseDeprecated")
     override fun onClick() {
+        // The usage page opens behind the lock screen otherwise.
+        if (isLocked) unlockAndRun { open() } else open()
+    }
+
+    @SuppressLint("StartActivityAndCollapseDeprecated")
+    private fun open() {
         val account = target
         val intent = if (account != null) {
             ProviderLinks.viewIntent(ProviderLinks.usageUrl(account.provider))

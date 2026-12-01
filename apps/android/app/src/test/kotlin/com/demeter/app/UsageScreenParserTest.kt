@@ -234,6 +234,93 @@ internal object Screens {
         line("Screenshot · 3 windows · Reminders off", 350, 700),
     )
 
+    // Review lists the very numbers Demeter refused to apply, one "• label: … · resets …" per row.
+    val demeterReview = listOf(
+        line("Review screenshots", 300, 150),
+        line("Claude usage screen", 300, 300),
+        line("Usage as of 3m ago", 260, 340),
+        line("This looks like Claude, but not clearly enough to apply on its own.", 500, 400),
+        line("• Current session: 16% left · resets Nov 30, 2026 5:58 PM", 520, 470),
+        line("• All models: 76% left · resets Dec 1, 2026 10:59 AM", 500, 510),
+        line("• Fable only: 100% left · You haven't used Fable yet", 480, 550),
+        line("Apply to", 150, 620),
+        line("Work", 150, 680),
+        line("Not Claude? Show all accounts", 330, 740),
+        line("Apply", 130, 820),
+        line("Add as new Claude account", 400, 820),
+        line("Discard", 650, 820),
+    )
+
+    // Only the Review rows, with OCR dropping each bullet and colon: the labels then read
+    // exactly like Claude's own rows.
+    val demeterReviewRowsOnly = listOf(
+        line("Claude usage screen", 300, 300),
+        line("Current session 16% left · resets Nov 30, 2026 5:58 PM", 520, 470),
+        line("All models 76% left · resets Dec 1, 2026 10:59 AM", 500, 510),
+        line("Fable only 100% left · You haven't used Fable yet", 480, 550),
+    )
+
+    val demeterCompare = listOf(
+        line("Compare", 200, 150),
+        line("Work", 250, 300),
+        line("Claude", 250, 340),
+        line("Open", 800, 320),
+        line("76%", 160, 450),
+        line("left", 160, 490),
+        line("All models", 400, 420),
+        line("Resets Dec 1, 2026 10:59 AM", 450, 460),
+        line("in 17h 59m", 380, 500),
+        line("Healthy", 360, 560),
+        line("Updated just now", 400, 610),
+        line("Reminders on", 380, 660),
+    )
+
+    val demeterCapture = listOf(
+        line("Automatic capture", 250, 150),
+        line("Demeter can keep itself up to date. Everything here runs on this phone or your own", 500, 250),
+        line("Screenshots", 200, 350),
+        line("Watching Pictures/Screenshots", 300, 400),
+        line("Last checked 5m ago · 2 imported this week", 350, 450),
+        line("Apply sure matches by themselves", 330, 520),
+        line("Check now", 200, 600),
+        line("1 screenshot imported", 250, 650),
+        line("Review 1 screenshot", 250, 720),
+    )
+
+    // A home screen with the widget on it.
+    val demeterWidget = listOf(
+        line("9:41", 150, 65),
+        line("Demeter", 150, 300),
+        line("Work", 150, 350),
+        line("42% left", 800, 350),
+        line("Resets Tue 11:00 AM", 230, 390),
+        line("as of 9:14 AM", 780, 390),
+        line("Personal", 160, 450),
+        line("Reset", 800, 450),
+        line("Reset passed · check usage", 260, 490),
+        line("as of Nov 24", 780, 490),
+        line("+2 more in Demeter", 220, 540),
+    )
+
+    /** Every Demeter screen that shows usage numbers, as the Screenshot Inbox might read it. */
+    val demeterOwn = listOf(
+        demeterImport, demeterAccount, demeterToday, demeterReview, demeterReviewRowsOnly,
+        demeterCompare, demeterCapture, demeterWidget,
+    )
+
+    // Codex's usage page (chatgpt.com/codex/settings/usage): a 5-hour window above the weekly one.
+    val codex = listOf(
+        line("2:00", 150, 65),
+        line("Codex", 200, 200),
+        line("Usage", 200, 260),
+        line("5 hour usage limit", 230, 400),
+        line("62% remaining", 780, 400),
+        line("Resets 3:50 PM", 190, 470),
+        line("Weekly usage limit", 230, 600),
+        line("88% remaining", 780, 600),
+        line("Resets Dec 3, 2026 9:00 AM", 270, 670),
+    )
+
     // Another app's usage page listing Claude models: model names don't say whose page it is.
     val resellerUsage = listOf(
         line("Premium requests", 220, 300),
@@ -550,6 +637,23 @@ class UsageScreenParserTest {
         val at = Instant.parse("2026-11-30T17:00:00Z")
         assertNull(weeklyRow("Resets Dec 4, noon", at).resetAt)
         assertNull(weeklyRow("Resets Dec 4, 13pm", at).resetAt)
+    }
+
+    @Test
+    fun anHourSpanInTheLabelIsASession() {
+        val windows = UsageScreenParser.parse(Screens.codex, Instant.parse("2026-11-30T14:00:00Z"), zone)
+        assertEquals(listOf("5 hour usage limit", "Weekly usage limit"), windows.map { it.label })
+        assertEquals(listOf(WindowKind.SESSION, WindowKind.WEEKLY), windows.map { it.kind })
+
+        listOf("5h limit", "5-hour limit", "3 hrs window").forEach { label ->
+            val w = UsageScreenParser.parse(listOf(line(label, 190, 320), line("40% used", 800, 320)), now, zone).single()
+            assertEquals(label, WindowKind.SESSION, w.kind)
+        }
+        // Digits inside model names are not hour spans.
+        listOf("o3 high", "GPT-4o", "Claude 3.5 Sonnet").forEach { label ->
+            val w = UsageScreenParser.parse(listOf(line(label, 190, 320), line("40% used", 800, 320)), now, zone).single()
+            assertEquals(label, WindowKind.WEEKLY, w.kind)
+        }
     }
 
     @Test

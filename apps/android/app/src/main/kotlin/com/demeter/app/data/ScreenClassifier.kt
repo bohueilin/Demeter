@@ -77,9 +77,14 @@ object ScreenClassifier {
     )
     // Text only Demeter's own screens show: its name, buttons and reminder state, the import
     // review's "84% used · 16% left", and its compact spans ("· in 58m", "Updated 3d ago").
+    // Review shows the very numbers Demeter refused to apply, so its title, card header
+    // ("Usage as of 3m ago"), buttons and row joiner ("16% left · resets …") all count; the
+    // joiner alone still matches when OCR drops each row's bullet and colon.
     private val DEMETER_OWN = Regex(
         """\bdemeter\b|^(?:import|save) \d+ windows?$|\bupdate usage\b|\badd window\b|\breminders (?:on|off|blocked)\b|""" +
-            """\d% used\s*[·•.]\s*\d{1,3}% left|(?:^|[·•.]\s*)in \d+[dhm]\b|\bupdated \d+[dhm]\b""",
+            """\d% used\s*[·•.]\s*\d{1,3}% left|(?:^|[·•.]\s*)in \d+[dhm]\b|\bupdated \d+[dhm]\b|""" +
+            """\breview \d* ?screenshots?\b|^usage as of (?:just now|\d+[dhm]\b)|\bshow all accounts\b|\badd as new \w+ account\b|""" +
+            """(?:\d% left|\bused up|\bremaining not shown)\s*[·•.]\s*(?:resets\b|no reset time read\b)""",
         RegexOption.IGNORE_CASE,
     )
 

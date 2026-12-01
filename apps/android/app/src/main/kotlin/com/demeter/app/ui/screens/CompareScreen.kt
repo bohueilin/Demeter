@@ -53,6 +53,10 @@ import com.demeter.domain.model.Provider
 import com.demeter.domain.model.UsageWindow
 import com.demeter.domain.reminder.ReminderRule
 import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+private val SHORT_DATE = DateTimeFormatter.ofPattern("MMM d")
 
 /**
  * Side-by-side (stacked) view of one Claude account and one ChatGPT account — the two-pane
@@ -244,8 +248,12 @@ private fun ComparePane(
                         overflow = TextOverflow.Ellipsis,
                     )
                     primary.resetAt?.let {
+                        // A projected reset was worked out, not seen: say so, as Today does.
+                        val projected = primary.projection?.let { p ->
+                            " · projected from ${SHORT_DATE.format(p.lastObservedReset.atZone(ZoneId.systemDefault()))}"
+                        }.orEmpty()
                         Text(
-                            "Resets ${TimeFormat.resetLabel(it)}",
+                            "Resets ${TimeFormat.resetLabel(it)}$projected",
                             style = MaterialTheme.typography.bodySmall,
                             maxLines = 2,
                         )
