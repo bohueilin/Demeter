@@ -12,6 +12,13 @@ import java.util.UUID
 /** Sample data is clearly marked and removable in one action (delete the accounts). */
 object SampleData {
 
+    /** Marks every seeded row: fabricated figures, never the user's own. */
+    const val NOTE = "Sample data"
+
+    /** Marks a sample window removed because its account started holding real evidence. */
+    const val ADOPTION_TOMBSTONE_NOTE = "Removed — sample data replaced by your own"
+
+
     suspend fun seed(db: DemeterDb) {
         val now = Instant.now()
 
@@ -44,7 +51,7 @@ object SampleData {
                     observedAtEpochSec = now.minus(observedAgo).epochSecond,
                     source = source.name,
                     confirmation = ConfirmationState.USER_EDITED.name,
-                    note = "Sample data",
+                    note = NOTE,
                 ),
             )
         }

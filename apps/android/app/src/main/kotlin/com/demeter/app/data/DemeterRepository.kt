@@ -266,9 +266,29 @@ class DemeterRepository(
             if (acct.nickname.endsWith(" (sample)")) {
                 val adopted = acct.nickname.removeSuffix(" (sample)")
                 db.accountDao().upsert(acct.copy(nickname = adopted))
+                // Its other windows still hold fabricated figures. Once the account is the user's,
+                // they would read as the user's own numbers — so they go. A window the user
+                // edited is no longer sample data and stays.
+                val stale = db.evidenceDao().latestWindowsOnce()
+                    .filter { it.accountId == accountId && it.windowId != id && it.note == SampleData.NOTE }
+                stale.forEach {
+                    db.evidenceDao().insert(
+                        it.copy(
+                            rowId = 0,
+                            deleted = true,
+                            observedAtEpochSec = Instant.now().epochSecond,
+                            note = SampleData.ADOPTION_TOMBSTONE_NOTE,
+                        ),
+                    )
+                }
                 logEvent(
                     accountId, null, "sample_adopted",
-                    "Renamed to \"$adopted\" — this account now holds your own evidence.",
+                    "Renamed to \"$adopted\" — this account now holds your own evidence." +
+                        when (stale.size) {
+                            0 -> ""
+                            1 -> " Its leftover sample window was removed."
+                            else -> " Its ${stale.size} leftover sample windows were removed."
+                        },
                 )
             }
         }
@@ -348,7 +368,9 @@ class DemeterRepository(
      * import had created the window) is not a removal: the window simply has no reading yet.
      */
     suspend fun windowWasRemoved(windowId: String): Boolean =
-        db.evidenceDao().latestForWindow(windowId)?.let { it.deleted && it.note != UNDO_TOMBSTONE_NOTE } == true
+        db.evidenceDao().latestForWindow(windowId)?.let {
+            it.deleted && it.note != UNDO_TOMBSTONE_NOTE && it.note != SampleData.ADOPTION_TOMBSTONE_NOTE
+        } == true
 
     suspend fun pendingImport(id: String): PendingImportEntity? = db.inboxDao().pendingById(id)
 
