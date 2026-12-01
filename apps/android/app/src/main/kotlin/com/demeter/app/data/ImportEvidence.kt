@@ -46,9 +46,7 @@ internal object ImportEvidence {
     fun undoRow(rows: List<WindowEvidenceEntity>, importedRowId: Long, undoneRowIds: Set<Long>): WindowEvidenceEntity? {
         val ordered = rows.sortedBy { it.rowId }
         val imported = ordered.firstOrNull { it.rowId == importedRowId } ?: return null
-        // A restore that brought this very reading back (undoing a later import first) still
-        // counts as the import's own.
-        if (!sameReading(ordered.last(), imported)) return null
+        if (!isCurrent(ordered.last(), imported)) return null
         // Readings already taken back stay gone, including copies a restore made of them.
         val takenBack = ordered.filter { it.rowId in undoneRowIds || it.rowId == importedRowId }
         val before = ordered.lastOrNull { row -> row.rowId < importedRowId && takenBack.none { sameReading(it, row) } }
@@ -68,6 +66,14 @@ internal object ImportEvidence {
         val imported = rows.firstOrNull { it.rowId == importedRowId } ?: return emptyList()
         return rows.filter { it.rowId > importedRowId && sameReading(it, imported) }.map { it.rowId }.sorted()
     }
+
+    /**
+     * True while a window's [latest] row still shows [imported]'s reading: the one rule for
+     * whether Undo changes that window, used by Undo and by the list that offers it. A restore
+     * that brought this very reading back (undoing a later import first) still counts.
+     */
+    fun isCurrent(latest: WindowEvidenceEntity?, imported: WindowEvidenceEntity): Boolean =
+        latest != null && sameReading(latest, imported)
 
     /** The same values from the same kind of source, true at the same moment. */
     private fun sameReading(a: WindowEvidenceEntity, b: WindowEvidenceEntity): Boolean =

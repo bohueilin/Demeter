@@ -4,6 +4,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import androidx.room.withTransaction
 import com.demeter.app.DemeterApp
+import com.demeter.app.data.DemeterDb
 import com.demeter.app.data.ImportCodec
 import com.demeter.app.data.InboxLedgerEntity
 import com.demeter.app.data.PendingImportEntity
@@ -14,6 +15,7 @@ import com.demeter.domain.model.ConfirmationState
 import com.demeter.domain.model.SourceType
 import kotlinx.coroutines.flow.first
 import java.security.KeyStore
+import java.security.MessageDigest
 import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
@@ -75,6 +77,23 @@ object ScreenshotInbox {
             .doFinal(documentId.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
 
+    /** The key 2.0.0 wrote ledger rows under: a plain SHA-256 of the file id. */
+    internal fun legacyLedgerKey(documentId: String): String =
+        MessageDigest.getInstance("SHA-256").digest(documentId.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+
+    /**
+     * The row [source]'s ledger keeps for [documentId]. A row still under [legacyLedgerKey] moves to
+     * [ledgerKey] when its file is next seen, so the upgrade neither reads a file again (undone
+     * imports and discarded Review items would come back) nor keeps the reversible hash.
+     */
+    internal suspend fun ledgerEntry(db: DemeterDb, source: String, documentId: String): InboxLedgerEntity? {
+        val key = ledgerKey(documentId)
+        db.inboxDao().ledgerEntry(source, key)?.let { return it }
+        if (db.recentImportsDao().rekeyLedger(source, legacyLedgerKey(documentId), key) == 0) return null
+        return db.inboxDao().ledgerEntry(source, key)
+    }
+
     /**
      * The HMAC secret, derived once per process from a Keystore key whose material never
      * leaves the Keystore. Deriving it once keeps a pass over hundreds of files from making
@@ -115,7 +134,7 @@ object ScreenshotInbox {
         val fresh = mutableListOf<Pair<FolderGrants.Child, InboxLedgerEntity?>>()
         for (child in children) {
             if (!child.mimeType.startsWith("image/") || child.lastModifiedMs <= settings.screenshotSinceMs) continue
-            val seen = inbox.ledgerEntry(SOURCE, ledgerKey(child.documentId))
+            val seen = ledgerEntry(db, SOURCE, child.documentId)
             if (seen?.lastModifiedEpochMs == child.lastModifiedMs) continue
             if (seen != null && seen.outcome != "UNREADABLE") {
                 // Read before and saved over since (cropped, marked up): it holds the numbers it

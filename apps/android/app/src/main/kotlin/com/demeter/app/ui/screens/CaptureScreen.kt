@@ -61,10 +61,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.demeter.app.R
-import com.demeter.app.data.RecentImportRow
 import com.demeter.app.platform.NotificationHelper
 import com.demeter.app.platform.TimeFormat
 import com.demeter.app.platform.capture.FolderGrants
+import com.demeter.app.platform.capture.ImportUndo
 import com.demeter.app.platform.capture.ScreenshotInbox
 import com.demeter.app.platform.tile.CheckUsageTileService
 import com.demeter.app.platform.widget.UsageWidgetProvider
@@ -307,7 +307,7 @@ internal fun StatusLine(ok: Boolean, text: String, warning: Boolean = false) {
  * it would put an older reading back on top.
  */
 @Composable
-private fun RecentUpdates(rows: List<RecentImportRow>, now: Instant, onUndo: (String) -> Unit) {
+private fun RecentUpdates(rows: List<ImportUndo.Recent>, now: Instant, onUndo: (String) -> Unit) {
     Spacer(Modifier.height(16.dp))
     Text(
         // Lists Review-confirmed imports too, so "automatic" would be wrong.
@@ -324,9 +324,8 @@ private fun RecentUpdates(rows: List<RecentImportRow>, now: Instant, onUndo: (St
         ) {
             Column(Modifier.weight(1f)) {
                 Text(row.nickname, style = MaterialTheme.typography.bodyMedium)
-                // Worded as what that update recorded, so an old figure never reads as current.
                 Text(
-                    "Updated ${TimeFormat.agoPhrase(Instant.ofEpochSecond(row.createdAtEpochSec), now)}: ${row.summary}",
+                    row.describe(now),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
