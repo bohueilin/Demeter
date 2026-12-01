@@ -2,6 +2,7 @@ package com.demeter.app.platform.capture
 
 import com.demeter.app.DemeterApp
 import com.demeter.app.platform.widget.UsageWidget
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -16,8 +17,6 @@ import java.time.Instant
 object CapturePass {
 
     private val mutex = Mutex()
-
-    suspend fun <T> exclusive(block: suspend () -> T): T = mutex.withLock { block() }
 
     data class Summary(val screenshots: ScreenshotInbox.Result, val bridge: BridgeInbox.Result) {
         val changedEvidence: Boolean get() = screenshots.imported > 0 || bridge.windowsUpdated > 0
@@ -36,13 +35,32 @@ object CapturePass {
      */
     suspend fun <T> exclusive(block: suspend () -> T): T = mutex.withLock { block() }
 
+    /**
+     * A background pass must never take the app down: an unexpected failure in one inbox (a
+     * Keystore error, a provider file in a shape nobody foresaw) skips it this time and says so
+     * in the activity log, and the next pass tries again.
+     */
+    private suspend fun <T> guarded(app: DemeterApp, what: String, block: suspend () -> T): T? = try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        runCatching {
+            app.container.repository.logEvent(
+                null, null, "capture_error",
+                "Automatic capture skipped $what this time (${e.javaClass.simpleName}); it will try again.",
+            )
+        }
+        null
+    }
+
     // Off the main thread whoever calls it: a pass lists the Screenshots folder, decodes
     // images and verifies signatures, none of which may freeze the UI.
     suspend fun run(app: DemeterApp, reason: String): Summary = withContext(Dispatchers.IO) {
         exclusive {
             val settings = CaptureSettings(app)
-            val screenshots = ScreenshotInbox.scan(app, settings)
-            val bridge = BridgeInbox.scan(app, settings)
+            val screenshots = guarded(app, "screenshots") { ScreenshotInbox.scan(app, settings) } ?: ScreenshotInbox.Result()
+            val bridge = guarded(app, "your Mac") { BridgeInbox.scan(app, settings) } ?: BridgeInbox.Result()
             val summary = Summary(screenshots, bridge)
             app.container.reconciler.reconcile(if (summary.changedEvidence) "inbox" else reason)
             settings.lastPassAtEpochSec = Instant.now().epochSecond
