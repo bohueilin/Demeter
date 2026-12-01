@@ -186,7 +186,9 @@ private fun ProviderCard(
                 provider.displayLabel,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
+                // Wraps rather than clips: at a large font size "Perplexity" is wider than a
+                // third of the screen, and the row grows to fit (see the IntrinsicSize row above).
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
             Text(
                 provider.accountNoun,

@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -116,7 +117,8 @@ internal fun BridgeSection(viewModel: DemeterViewModel) {
     if (confirmTurnOff) {
         AlertDialog(
             onDismissRequest = { confirmTurnOff = false },
-            title = { Text("Turn off your Mac?") },
+            // Not "Turn off your Mac?": that reads as powering the Mac down.
+            title = { Text("Stop updates from your Mac?") },
             text = {
                 Text(
                     "Demeter stops reading the bridge folder and unpairs your Mac. Windows it updated keep " +
@@ -158,7 +160,7 @@ internal fun BridgeSection(viewModel: DemeterViewModel) {
             FilledTonalButton(onClick = { pickFolder.launch(FolderGrants.initialUri("Documents/DemeterBridge")) }) {
                 Text(if (tree == null) "Choose bridge folder" else "Choose folder again")
             }
-            if (tree != null) TextButton(onClick = { confirmTurnOff = true }) { Text("Turn off") }
+            if (tree != null) TurnOffMacButton { confirmTurnOff = true }
         }
         return
     }
@@ -258,7 +260,13 @@ internal fun BridgeSection(viewModel: DemeterViewModel) {
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.weight(1f),
                 )
-                if (question != null) TextButton(onClick = { changing = link.windowKey }) { Text("Change") }
+                if (question != null) {
+                    // Several windows can each show "Change": say which one, as Undo does.
+                    TextButton(
+                        onClick = { changing = link.windowKey },
+                        modifier = Modifier.semantics { contentDescription = "Change where $label goes" },
+                    ) { Text("Change") }
+                }
             }
             if (question != null && changing == link.windowKey) {
                 LinkPicker(
@@ -281,7 +289,7 @@ internal fun BridgeSection(viewModel: DemeterViewModel) {
     if (pairings.isNotEmpty()) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(onClick = { viewModel.runCaptureNow { checkResult = it } }) { Text("Check now") }
-            TextButton(onClick = { confirmTurnOff = true }) { Text("Turn off") }
+            TurnOffMacButton { confirmTurnOff = true }
         }
         checkResult?.let {
             Text(
@@ -291,7 +299,7 @@ internal fun BridgeSection(viewModel: DemeterViewModel) {
             )
         }
     } else {
-        TextButton(onClick = { confirmTurnOff = true }) { Text("Turn off") }
+        TurnOffMacButton { confirmTurnOff = true }
     }
 
     unlinked.forEach { q ->
@@ -307,6 +315,15 @@ internal fun BridgeSection(viewModel: DemeterViewModel) {
             onLink = { viewModel.linkBridgeWindow(q, it, seen = null) },
         )
     }
+}
+
+/** Under the "Your Mac" heading a bare "Turn off" can read as switching the Mac itself off. */
+@Composable
+private fun TurnOffMacButton(onClick: () -> Unit) {
+    TextButton(
+        onClick = onClick,
+        modifier = Modifier.semantics { contentDescription = "Turn off updates from your Mac" },
+    ) { Text("Turn off") }
 }
 
 /**

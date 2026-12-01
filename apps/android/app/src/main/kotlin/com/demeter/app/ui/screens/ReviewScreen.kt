@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
@@ -64,12 +65,33 @@ import java.time.Instant
  */
 @Composable
 fun ReviewScreen(viewModel: DemeterViewModel, onBack: () -> Unit) {
-    val pending by viewModel.repo.pendingImports().collectAsStateWithLifecycle(initialValue = emptyList())
+    // Null until the first read: opened from "needs a quick look", the screen must not flash
+    // "All caught up" before the waiting screenshots arrive.
+    val pendingOrNull by viewModel.repo.pendingImports()
+        .collectAsStateWithLifecycle<List<PendingImportEntity>?>(initialValue = null)
+    val pending = pendingOrNull.orEmpty()
     val accounts by viewModel.repo.accounts().collectAsStateWithLifecycle(initialValue = emptyList())
     val now by nowTicker()
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    // Discard deletes the reading for good, and sits one tap from Apply: confirm it.
+    var confirmDiscard by remember { mutableStateOf<String?>(null) }
+
+    confirmDiscard?.let { id ->
+        AlertDialog(
+            onDismissRequest = { confirmDiscard = null },
+            title = { Text("Discard this screenshot?") },
+            text = { Text("What Demeter read from it is deleted and can't be brought back. No account changes.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDiscard = null
+                    viewModel.discardPending(id)
+                }) { Text("Discard") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDiscard = null }) { Text("Cancel") } },
+        )
+    }
 
     // Review is open: the "needs a quick look" notification has done its job.
     LaunchedEffect(Unit) { NotificationHelper.cancelNeedsReview(context) }
@@ -101,7 +123,9 @@ fun ReviewScreen(viewModel: DemeterViewModel, onBack: () -> Unit) {
             )
         },
     ) { padding ->
-        if (pending.isEmpty()) {
+        if (pendingOrNull == null) {
+            Box(Modifier.fillMaxSize().padding(padding))
+        } else if (pending.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(32.dp)) {
                     Text("All caught up.", style = MaterialTheme.typography.titleLarge)
@@ -128,7 +152,7 @@ fun ReviewScreen(viewModel: DemeterViewModel, onBack: () -> Unit) {
                         onApplyNew = { provider ->
                             viewModel.applyPendingAsNewAccount(item.id, provider) { report(it, provider) }
                         },
-                        onDiscard = { viewModel.discardPending(item.id) },
+                        onDiscard = { confirmDiscard = item.id },
                         modifier = Modifier.animateItem(),
                     )
                 }
