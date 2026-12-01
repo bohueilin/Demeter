@@ -5,6 +5,7 @@ import com.demeter.domain.model.WindowKind
 import java.time.DayOfWeek
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import kotlin.math.abs
@@ -13,8 +14,8 @@ import kotlin.math.abs
  * Parses a provider "usage" screen screenshot (e.g. Claude's Usage page) into one or more
  * windows using OCR line positions. Each window is a row: a label on the left paired with the
  * "N% used" on the same row, plus the reset line just beneath it. The status bar (clock + app
- * icons) and section headers are ignored. Everything it produces is a suggestion the user
- * confirms — nothing is force-matched.
+ * icons) and section headers are ignored. Nothing is force-matched: whether a result may be
+ * applied without a person is [ScreenImporter]'s decision.
  */
 object UsageScreenParser {
 
@@ -26,6 +27,13 @@ object UsageScreenParser {
         val resetAt: Instant?,
         val resetText: String?,
         val exhausted: Boolean,
+        /** False when the percentage had no "used"/"left"/"remaining" beside it, so "used" was assumed. */
+        val saysUsedOrLeft: Boolean = true,
+        /**
+         * False when the screen gave no time of day: a date alone ([resetAt] is then local
+         * midnight) or only a number of days ([resetAt] is then that many days after `now`).
+         */
+        val resetTimeShown: Boolean = true,
     )
 
     private val PCT = Regex("""(\d{1,3})\s*%""")
@@ -35,27 +43,45 @@ object UsageScreenParser {
         """in\s+(?:(\d+)\s*(?:days?|d)\b)?\s*(?:(\d+)\s*(?:hours?|hrs?|h)\b)?\s*(?:(\d+)\s*(?:minutes?|mins?|min|m)\b)?""",
         RegexOption.IGNORE_CASE,
     )
-    private val TIME = Regex("""(\d{1,2}):(\d{2})\s*(AM|PM)?""", RegexOption.IGNORE_CASE)
+    // "3:50 PM", "11:24 p.m.", "19:18", "3pm". Minutes and am/pm are both optional here, so
+    // timeOf() skips bare numbers: those are days and years.
+    private val TIME = Regex("""(\d{1,2})(?::(\d{2}))?\s*(?:([ap])\.?\s?m\b\.?)?""", RegexOption.IGNORE_CASE)
+    // "at …", "5:2…", "3pm", "noon" mean the screen showed a time, even when it can't be read.
+    private val CLAIMS_TIME = Regex("""\bat\b|\d:\d|\d\s*[ap]\.?\s?m\b|\bnoon\b|\bmidnight\b""", RegexOption.IGNORE_CASE)
     private val STATUS_BAR = Regex("""^\s*\d{1,2}:\d{2}\b""")
+    // "Updated just now" / "Updated 3 min ago" says how fresh the page is; it is never a row.
+    private val UPDATED = Regex("""^\s*(last\s+)?updated\b""", RegexOption.IGNORE_CASE)
     private val PLAN_TIER = Regex("""\(\d+x\)""") // "Max (20x)", "Max (5x)"
     private val MD_DATE = Regex("""\b(\d{1,2})/(\d{1,2})\b""") // "8/11", "8/12" (ChatGPT "Expires 8/11")
     private val SHORT_DATE = java.time.format.DateTimeFormatter.ofPattern("MMM d")
-    // "Jul 21, 2026 3:50 PM" — month name, day, optional year (ChatGPT weekly-limit reset).
-    private val MONTH_NAME = Regex(
-        """\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:,?\s*(\d{4}))?""",
-        RegexOption.IGNORE_CASE,
-    )
+    private const val MONTH =
+        """(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?"""
+    // "Jul 21, 2026 3:50 PM", "October 31": month name, day, optional year.
+    private val MONTH_DAY = Regex("""\b$MONTH\s+(\d{1,2})\b(?:,?\s*(\d{4}))?""", RegexOption.IGNORE_CASE)
+    // "27 Aug at 10:18": day first, as Gemini writes it in day-first locales.
+    private val DAY_MONTH = Regex("""\b(\d{1,2})\s+$MONTH\b(?:,?\s*(\d{4}))?""", RegexOption.IGNORE_CASE)
     private val MONTHS = mapOf(
         "jan" to 1, "feb" to 2, "mar" to 3, "apr" to 4, "may" to 5, "jun" to 6,
         "jul" to 7, "aug" to 8, "sep" to 9, "oct" to 10, "nov" to 11, "dec" to 12,
     )
 
+    // Whole weekday words only, so "monthly" is not Monday.
+    private val WEEKDAY = Regex(
+        """\b(mon|tue|wed|thu|fri|sat|sun)(?:day|sday|nesday|rsday|urday|s|rs?)?\b""",
+        RegexOption.IGNORE_CASE,
+    )
     private val WEEKDAYS = mapOf(
         "mon" to DayOfWeek.MONDAY, "tue" to DayOfWeek.TUESDAY, "wed" to DayOfWeek.WEDNESDAY,
         "thu" to DayOfWeek.THURSDAY, "fri" to DayOfWeek.FRIDAY, "sat" to DayOfWeek.SATURDAY,
         "sun" to DayOfWeek.SUNDAY,
     )
 
+    /**
+     * @param now when the screen's numbers were current. Relative resets ("in 58 min") count
+     *   from it and dates without a year take the year nearest it, so [ScreenImporter] passes
+     *   the screenshot's capture time, less any "Updated 40 min ago" the screen shows, not the
+     *   time the Screenshot Inbox happened to scan the file.
+     */
     fun parse(
         lines: List<OcrLine>,
         now: Instant = Instant.now(),
@@ -71,6 +97,7 @@ object UsageScreenParser {
                 // Only the plural "Weekly limits" is a Claude/section header. Singular
                 // "Weekly limit" is Gemini's actual row label, so it must NOT be dropped.
                 t.equals("Weekly limits", ignoreCase = true) ||
+                UPDATED.containsMatchIn(t) ||
                 isChrome(t) ||
                 t.isBlank()
         }
@@ -88,8 +115,9 @@ object UsageScreenParser {
             val pctVal = pctMatch.groupValues[1].toIntOrNull()?.coerceIn(0, 100)
                 ?: return@forEachIndexed
             // "used" → complement is remaining; "remaining"/"left" is taken as-is.
-            val isUsed = USED_HINT.containsMatchIn(pct.text) || !REMAINING_HINT.containsMatchIn(pct.text)
-            val used = if (isUsed) pctVal else 100 - pctVal
+            val saysUsed = USED_HINT.containsMatchIn(pct.text)
+            val saysLeft = REMAINING_HINT.containsMatchIn(pct.text)
+            val used = if (saysUsed || !saysLeft) pctVal else 100 - pctVal
             val remaining = 100 - used
 
             // Label resolution, most reliable first:
@@ -126,16 +154,18 @@ object UsageScreenParser {
                 .filter { isResetLine(it.text) || isUnusedLine(it.text) }
                 .minByOrNull { it.cy }
             val resetText = resetLine?.text?.trim()
-            val resetAt = resetText?.let { parseReset(it, now, zone) }
+            val reset = resetText?.let { parseReset(it, now, zone) }
 
             result += ParsedWindow(
                 label = label,
                 kind = kindFor(label),
                 usedPercent = used,
                 remainingPercent = remaining,
-                resetAt = resetAt,
+                resetAt = reset?.at,
                 resetText = resetText,
                 exhausted = used >= 100,
+                saysUsedOrLeft = saysUsed || saysLeft,
+                resetTimeShown = reset?.timeShown ?: true,
             )
         }
         return result + resetWindows(content, now, zone)
@@ -172,22 +202,25 @@ object UsageScreenParser {
         }
     }
 
-    /** "Expires 8/11" → that calendar day (this year, or next year if already past). */
+    /** "Expires 8/11" → the start of that calendar day, in the year nearest [now]. */
     private fun parseMonthDay(text: String, now: Instant, zone: ZoneId): Instant? {
         val m = MD_DATE.find(text) ?: return null
         val month = m.groupValues[1].toIntOrNull() ?: return null
         val day = m.groupValues[2].toIntOrNull() ?: return null
-        if (month !in 1..12 || day !in 1..31) return null
-        val year = now.atZone(zone).year
-        var date = try {
-            java.time.LocalDate.of(year, month, day)
-        } catch (e: Exception) {
-            return null
-        }
-        if (date.atStartOfDay(zone).toInstant().isBefore(now.minus(Duration.ofDays(1)))) {
-            date = date.plusYears(1)
-        }
-        return date.atStartOfDay(zone).toInstant()
+        return nearestDate(month, day, null, LocalTime.MIDNIGHT, now, zone)?.atStartOfDay(zone)?.toInstant()
+    }
+
+    /**
+     * The date [month]/[day] in [year], or when the screen gave no year, in whichever of last,
+     * this or next year puts it (at [time]) closest to [now]. A stale screen therefore reads as
+     * a reset that already passed, not one a year away. Null when no such date exists.
+     */
+    private fun nearestDate(month: Int, day: Int, year: Int?, time: LocalTime, now: Instant, zone: ZoneId): LocalDate? {
+        val thisYear = now.atZone(zone).year
+        val years = if (year != null) listOf(year) else listOf(thisYear - 1, thisYear, thisYear + 1)
+        return years
+            .mapNotNull { runCatching { LocalDate.of(it, month, day) }.getOrNull() }
+            .minByOrNull { abs(Duration.between(now, it.atTime(time).atZone(zone).toInstant()).seconds) }
     }
 
     /**
@@ -214,21 +247,26 @@ object UsageScreenParser {
                 PCT.containsMatchIn(line) -> {
                     val pctVal = PCT.find(line)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(0, 100)
                     if (pctVal != null && label != null) {
-                        val isUsed = USED_HINT.containsMatchIn(line) || !REMAINING_HINT.containsMatchIn(line)
-                        val used = if (isUsed) pctVal else 100 - pctVal
+                        val saysUsed = USED_HINT.containsMatchIn(line)
+                        val saysLeft = REMAINING_HINT.containsMatchIn(line)
+                        val used = if (saysUsed || !saysLeft) pctVal else 100 - pctVal
+                        val parsedReset = reset?.let { parseReset(it, now, zone) }
                         result += ParsedWindow(
                             label = label,
                             kind = kindFor(label),
                             usedPercent = used,
                             remainingPercent = 100 - used,
-                            resetAt = reset?.let { parseReset(it, now, zone) },
+                            resetAt = parsedReset?.at,
                             resetText = reset,
                             exhausted = used >= 100,
+                            saysUsedOrLeft = saysUsed || saysLeft,
+                            resetTimeShown = parsedReset?.timeShown ?: true,
                         )
                     }
                     label = null
                     reset = null
                 }
+                UPDATED.containsMatchIn(line) -> Unit
                 isResetLine(line) || isUnusedLine(line) || isStartsLine(line) -> reset = line
                 isHeaderLine(line) -> Unit // ignore section headers / links / plan tier
                 else -> label = line
@@ -268,7 +306,10 @@ object UsageScreenParser {
         else -> WindowKind.WEEKLY
     }
 
-    private fun parseReset(text: String, now: Instant, zone: ZoneId): Instant? {
+    private data class Reset(val at: Instant, val timeShown: Boolean)
+
+    /** Null when the line has no reset time Demeter can stand behind. */
+    private fun parseReset(text: String, now: Instant, zone: ZoneId): Reset? {
         // Relative: "Resets in 58 min", "in 3 hours 40 minutes".
         if (text.contains("in ", ignoreCase = true)) {
             RESET_REL.find(text)?.let { m ->
@@ -276,60 +317,63 @@ object UsageScreenParser {
                 val h = m.groupValues[2].toLongOrNull() ?: 0
                 val mi = m.groupValues[3].toLongOrNull() ?: 0
                 val dur = Duration.ofDays(d).plusHours(h).plusMinutes(mi)
-                if (!dur.isZero) return now.plus(dur)
+                // "in 2 days" alone is rounded by the provider: no time of day was shown.
+                if (!dur.isZero) return Reset(now.plus(dur), timeShown = d == 0L || h > 0 || mi > 0)
             }
         }
-        // Absolute with a month name: "Resets Jul 21, 2026 3:50 PM".
-        MONTH_NAME.find(text)?.let { mn ->
-            val month = MONTHS[mn.groupValues[1].lowercase().take(3)]
-            val day = mn.groupValues[2].toIntOrNull()
-            if (month != null && day != null && day in 1..31) {
-                val explicitYear = mn.groupValues[3].toIntOrNull()
-                val (h, min) = clockOf(text)
-                val year = explicitYear ?: now.atZone(zone).year
-                runCatching {
-                    var zdt = java.time.LocalDate.of(year, month, day).atTime(h, min).atZone(zone)
-                    if (explicitYear == null && !zdt.toInstant().isAfter(now)) zdt = zdt.plusYears(1)
-                    zdt.toInstant()
-                }.getOrNull()?.let { return it }
-            }
+        val time = timeOf(text)
+        // "at 5:2A PM": a time was shown but can't be read; no reset beats a guessed midnight.
+        if (time == null && CLAIMS_TIME.containsMatchIn(text)) return null
+        val today = now.atZone(zone).toLocalDate()
+        // A date: "Jul 21, 2026 3:50 PM", "27 Aug at 10:18", "October 31", "tomorrow at 9:00 PM".
+        val date = when {
+            DAY_MONTH.containsMatchIn(text) || MONTH_DAY.containsMatchIn(text) ->
+                calendarDate(text, time ?: LocalTime.MIDNIGHT, now, zone) ?: return null
+            text.contains("tomorrow", ignoreCase = true) -> today.plusDays(1)
+            text.contains("today", ignoreCase = true) -> today
+            else -> null
         }
-        // Absolute: "Resets Tue 10:59 AM" (weekday + time) or just a time.
-        val time = TIME.find(text) ?: return null
-        var hour = time.groupValues[1].toIntOrNull() ?: return null
-        val minute = time.groupValues[2].toIntOrNull() ?: return null
-        when (time.groupValues[3].uppercase()) {
-            "PM" -> if (hour < 12) hour += 12
-            "AM" -> if (hour == 12) hour = 0
+        if (date != null) {
+            return Reset(date.atTime(time ?: LocalTime.MIDNIGHT).atZone(zone).toInstant(), timeShown = time != null)
         }
-        val targetTime = LocalTime.of(hour.coerceIn(0, 23), minute.coerceIn(0, 59))
+        // "Resets Tue 10:59 AM" (weekday + time) or just a time: the next one after now.
+        if (time == null) return null
         val dow = weekdayOf(text)
-        val nowZdt = now.atZone(zone)
-        var date = nowZdt.toLocalDate()
+        var day = today
         if (dow != null) {
-            while (date.dayOfWeek != dow) date = date.plusDays(1)
+            while (day.dayOfWeek != dow) day = day.plusDays(1)
         }
-        var target = date.atTime(targetTime).atZone(zone)
+        var target = day.atTime(time).atZone(zone)
         if (!target.toInstant().isAfter(now)) {
             target = target.plusDays(if (dow != null) 7 else 1)
         }
-        return target.toInstant()
+        return Reset(target.toInstant(), timeShown = true)
     }
 
-    private fun weekdayOf(text: String): DayOfWeek? {
-        val lower = text.lowercase()
-        return WEEKDAYS.entries.firstOrNull { lower.contains(it.key) }?.value
+    /** "27 Aug" (day first) or "Jul 21, 2026" / "October 31" (month first). */
+    private fun calendarDate(text: String, time: LocalTime, now: Instant, zone: ZoneId): LocalDate? {
+        val (day, monthName, year) = DAY_MONTH.find(text)?.destructured?.let { (d, m, y) -> Triple(d, m, y) }
+            ?: MONTH_DAY.find(text)?.destructured?.let { (m, d, y) -> Triple(d, m, y) }
+            ?: return null
+        val month = MONTHS[monthName.lowercase().take(3)] ?: return null
+        return nearestDate(month, day.toInt(), year.toIntOrNull(), time, now, zone)
     }
 
-    /** Extract a 24h (hour, minute) from a "3:50 PM" / "10:59 AM" style time, else midnight. */
-    private fun clockOf(text: String): Pair<Int, Int> {
-        val time = TIME.find(text) ?: return 0 to 0
-        var hour = time.groupValues[1].toIntOrNull() ?: 0
-        val minute = time.groupValues[2].toIntOrNull() ?: 0
-        when (time.groupValues[3].uppercase()) {
-            "PM" -> if (hour < 12) hour += 12
-            "AM" -> if (hour == 12) hour = 0
+    private fun weekdayOf(text: String): DayOfWeek? =
+        WEEKDAY.find(text)?.let { WEEKDAYS[it.groupValues[1].lowercase()] }
+
+    /** The first "3:50 PM" / "19:18" / "3pm" style time, or null when there is none or it can't exist. */
+    private fun timeOf(text: String): LocalTime? {
+        val m = TIME.findAll(text).firstOrNull { it.groupValues[2].isNotEmpty() || it.groupValues[3].isNotEmpty() }
+            ?: return null
+        var hour = m.groupValues[1].toInt()
+        val minute = m.groupValues[2].toIntOrNull() ?: 0
+        val half = m.groupValues[3].lowercase()
+        if (half.isNotEmpty() && hour !in 1..12) return null
+        when (half) {
+            "p" -> if (hour < 12) hour += 12
+            "a" -> if (hour == 12) hour = 0
         }
-        return hour.coerceIn(0, 23) to minute.coerceIn(0, 59)
+        return if (hour in 0..23 && minute in 0..59) LocalTime.of(hour, minute) else null
     }
 }
