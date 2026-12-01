@@ -1,7 +1,9 @@
 package com.demeter.domain
 
+import com.demeter.domain.model.CadenceBasis
 import com.demeter.domain.model.CapacityState
 import com.demeter.domain.model.ConfirmationState
+import com.demeter.domain.model.Projection
 import com.demeter.domain.model.EvidenceAxis
 import com.demeter.domain.model.DashboardPolicy
 import com.demeter.domain.model.FreshnessPolicy
@@ -11,6 +13,7 @@ import com.demeter.domain.model.UsageWindow
 import com.demeter.domain.model.WindowKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Duration
 import java.time.Instant
@@ -88,5 +91,51 @@ class DashboardPolicyTest {
     fun `suggested next is null when nothing stands out`() {
         val quiet = window(capacity = CapacityState.Known(10), resetIn = Duration.ofDays(6))
         assertNull(DashboardPolicy.suggestedNext(listOf(quiet), now))
+    }
+
+    @Test
+    fun `a date-only reset that is due today is capacity at risk, as its card says`() {
+        val zone = ZoneId.of("America/New_York")
+        // "resets on July 12", read at 8 AM on July 12: the card says "Use it — resets today".
+        val muse = window(id = "muse", capacity = CapacityState.Known(60), resetIn = null)
+            .copy(resetAt = Instant.parse("2026-07-12T04:00:00Z"), resetTimeShown = false)
+        assertEquals(UsageAxis.URGENT, DashboardPolicy.usageAxis(muse, now, zone))
+        assertTrue(DashboardPolicy.capacityAtRisk(muse, now, zone) > 0.0)
+        assertEquals("muse", DashboardPolicy.suggestedNext(listOf(muse), now, zone)?.id)
+        // Once that day is over, the figure belongs to an ended cycle: nothing is at risk.
+        val nextDay = Instant.parse("2026-07-13T04:00:01Z")
+        assertEquals(0.0, DashboardPolicy.capacityAtRisk(muse, nextDay, zone), 0.0)
+        assertNull(DashboardPolicy.suggestedNext(listOf(muse), nextDay, zone))
+    }
+
+    @Test
+    fun `stale evidence is never suggested ahead of a current reading`() {
+        val stale = window(id = "stale", capacity = CapacityState.Known(90), resetIn = Duration.ofHours(3), observedAgo = Duration.ofHours(10))
+        val current = window(id = "current", capacity = CapacityState.Known(60), resetIn = Duration.ofHours(3))
+        assertEquals(EvidenceAxis.STALE, DashboardPolicy.windowStatus(stale, now).evidence)
+        assertEquals("current", DashboardPolicy.suggestedNext(listOf(stale, current), now)?.id)
+        // Alone, it may still be worth a look; the banner shows how old it is.
+        assertEquals("stale", DashboardPolicy.suggestedNext(listOf(stale), now)?.id)
+    }
+
+    @Test
+    fun `windows whose figure is not this cycle's are never at risk or suggested`() {
+        val zone = ZoneId.of("America/New_York")
+        val passedTimed = window(id = "timed", capacity = CapacityState.Known(80), resetIn = Duration.ofMinutes(-1))
+        val passedDateOnly = window(id = "date", capacity = CapacityState.Known(80), resetIn = null)
+            .copy(resetAt = Instant.parse("2026-07-11T04:00:00Z"), resetTimeShown = false)
+        // A STARTS_ON_USE session after its reset is left as recorded (never projected).
+        val startsOnUse = window(id = "session", capacity = CapacityState.Known(95), resetIn = Duration.ofHours(-2))
+        val projected = window(id = "projected", capacity = CapacityState.UnknownLimit("not observed this cycle"), resetIn = Duration.ofHours(2))
+            .copy(projection = Projection(now.minus(Duration.ofDays(7)), 1, CadenceBasis.VENDOR_DOCUMENTED))
+        val noReset = window(id = "rolling", capacity = CapacityState.Known(90), resetIn = null)
+        val exhausted = window(id = "gone", capacity = CapacityState.Exhausted, resetIn = Duration.ofHours(1))
+        val all = listOf(passedTimed, passedDateOnly, startsOnUse, projected, noReset, exhausted)
+        assertEquals(
+            listOf(UsageAxis.RESET_PASSED, UsageAxis.RESET_PASSED, UsageAxis.RESET_PASSED, UsageAxis.UNKNOWN, UsageAxis.HEALTHY, UsageAxis.EXHAUSTED),
+            all.map { DashboardPolicy.usageAxis(it, now, zone) },
+        )
+        all.forEach { assertEquals(it.id, 0.0, DashboardPolicy.capacityAtRisk(it, now, zone), 0.0) }
+        assertNull(DashboardPolicy.suggestedNext(all, now, zone))
     }
 }
