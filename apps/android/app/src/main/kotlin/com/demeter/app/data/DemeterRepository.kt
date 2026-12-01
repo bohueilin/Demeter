@@ -1,15 +1,22 @@
 package com.demeter.app.data
 
+import com.demeter.app.platform.TimeFormat
+import com.demeter.domain.model.CadencePolicy
 import com.demeter.domain.model.CapacityState
 import com.demeter.domain.model.ConfirmationState
+import com.demeter.domain.model.CyclePolicy
 import com.demeter.domain.model.MonitoredAccount
 import com.demeter.domain.model.Provider
+import com.demeter.domain.model.ResetCadence
 import com.demeter.domain.model.SourceType
 import com.demeter.domain.model.UsageWindow
 import com.demeter.domain.model.WindowKind
+import com.demeter.domain.model.WindowState
 import com.demeter.domain.reminder.EvidencePolicy
 import com.demeter.domain.reminder.ReminderRule
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.time.Duration
 import java.time.Instant
@@ -81,6 +88,7 @@ class DemeterRepository(private val db: DemeterDb) {
         db.accountDao().delete(id)
         db.evidenceDao().deleteForAccount(id)
         db.reminderDao().deleteRulesForAccount(id)
+        db.bridgeDao().deleteLinksForAccount(id)
         logEvent(id, null, "account_deleted", "Account and its local history were deleted.")
     }
 
@@ -98,6 +106,48 @@ class DemeterRepository(private val db: DemeterDb) {
     fun historyForAccount(accountId: String): Flow<List<UsageWindow>> =
         db.evidenceDao().historyForAccount(accountId).map { list -> list.map { it.toDomain() } }
 
+    // ---- reset cadence (the Reset Schedule Engine's inputs) ----
+
+    /**
+     * Every window's latest evidence paired with how its reset recurs. Screens and the
+     * reconciler call [WindowState.at] with their own clock to get the current cycle.
+     */
+    fun windowStates(): Flow<List<WindowState>> =
+        combine(
+            db.accountDao().accounts(),
+            db.evidenceDao().latestWindows(),
+            db.evidenceDao().resetHistory(),
+        ) { accounts, latest, history -> toStates(accounts, latest, history) }
+
+    suspend fun windowStatesOnce(): List<WindowState> =
+        toStates(
+            db.accountDao().accounts().first(),
+            db.evidenceDao().latestWindowsOnce(),
+            db.evidenceDao().resetHistoryOnce(),
+        )
+
+    suspend fun windowStateFor(windowId: String): WindowState? =
+        windowStatesOnce().firstOrNull { it.window.id == windowId }
+
+    private fun toStates(
+        accounts: List<AccountEntity>,
+        latest: List<WindowEvidenceEntity>,
+        history: List<ResetPoint>,
+    ): List<WindowState> {
+        val providerOf = accounts.associate { it.id to runCatching { Provider.valueOf(it.provider) }.getOrNull() }
+        val resetsOf = history.groupBy({ it.windowId }, { Instant.ofEpochSecond(it.resetAtEpochSec) })
+        return latest.map { row ->
+            val window = row.toDomain()
+            val provider = providerOf[window.accountId]
+            val cadence = if (provider == null) {
+                ResetCadence.UNKNOWN
+            } else {
+                CadencePolicy.cadenceFor(provider, window, resetsOf[window.id].orEmpty())
+            }
+            WindowState(window, cadence)
+        }
+    }
+
     /** Records new evidence for a window (new windowId = new window). Never updates in place. */
     suspend fun recordEvidence(
         accountId: String,
@@ -109,9 +159,37 @@ class DemeterRepository(private val db: DemeterDb) {
         duration: Duration?,
         source: SourceType,
         note: String?,
-    ): String {
+        observedAt: Instant = Instant.now(),
+        confirmation: ConfirmationState = ConfirmationState.USER_EDITED,
+        quiet: Boolean = false,
+    ): String = recordEvidenceRow(
+        accountId, windowId, label, kind, capacity, resetAt, duration, source, note,
+        observedAt, confirmation, quiet,
+    ).first
+
+    /**
+     * As [recordEvidence], also returning the inserted rowId so an automatic import can be
+     * undone. [observedAt] is when the evidence was true (a screenshot's capture time, a
+     * bridge snapshot's read time), never merely when Demeter processed it. [quiet] skips
+     * the "usage updated" audit line for unchanged background refreshes.
+     */
+    suspend fun recordEvidenceRow(
+        accountId: String,
+        windowId: String?,
+        label: String,
+        kind: WindowKind,
+        capacity: CapacityState,
+        resetAt: Instant?,
+        duration: Duration?,
+        source: SourceType,
+        note: String?,
+        observedAt: Instant = Instant.now(),
+        confirmation: ConfirmationState = ConfirmationState.USER_EDITED,
+        quiet: Boolean = false,
+    ): Pair<String, Long> {
         val id = windowId ?: UUID.randomUUID().toString()
-        db.evidenceDao().insert(
+        val previous = windowId?.let { windowStateFor(it) }
+        val rowId = db.evidenceDao().insert(
             WindowEvidenceEntity(
                 windowId = id,
                 accountId = accountId,
@@ -125,13 +203,27 @@ class DemeterRepository(private val db: DemeterDb) {
                 remainingPercent = (capacity as? CapacityState.Known)?.remainingPercent,
                 resetAtEpochSec = resetAt?.epochSecond,
                 durationMinutes = (duration ?: kind.defaultDuration)?.toMinutes(),
-                observedAtEpochSec = Instant.now().epochSecond,
+                observedAtEpochSec = observedAt.epochSecond,
                 source = source.name,
-                confirmation = ConfirmationState.USER_EDITED.name,
+                confirmation = confirmation.name,
                 note = note,
             ),
         )
-        logEvent(accountId, id, "evidence_recorded", "Usage updated from ${source.displayLabel.lowercase()}.")
+        if (!quiet) {
+            logEvent(accountId, id, "evidence_recorded", "Usage updated from ${source.displayLabel.lowercase()}.")
+        }
+        // A fixed weekly reset that moved is worth saying out loud: projections now follow
+        // the new anchor, and the user should know why their countdown changed.
+        val prevReset = previous?.window?.resetAt
+        if (previous != null && prevReset != null && resetAt != null) {
+            CyclePolicy.anchorShift(prevReset, previous.cadence, resetAt)?.let { shift ->
+                logEvent(
+                    accountId, id, "reset_moved",
+                    "${label}'s reset moved ${if (shift.isNegative) "earlier" else "later"} by " +
+                        "${TimeFormat.span(shift.abs())} — projections now follow the new time.",
+                )
+            }
+        }
         // Recording your own evidence adopts a sample account: "(sample)" marks
         // fabricated seed data, and from this update on the account holds yours —
         // so "Personal (sample)" becomes just "Personal".
@@ -145,7 +237,32 @@ class DemeterRepository(private val db: DemeterDb) {
                 )
             }
         }
-        return id
+        return id to rowId
+    }
+
+    /**
+     * Reverts an automatic import without rewriting history: each window it touched gets a
+     * new row restoring the evidence that was current before (or a tombstone if the import
+     * created the window). Returns false if it was already undone or does not exist.
+     */
+    suspend fun undoImport(importId: String): Boolean {
+        val inbox = db.inboxDao()
+        val record = inbox.importRecord(importId) ?: return false
+        if (record.undone) return false
+        val rowIds = record.evidenceRowIdsCsv.split(',').mapNotNull { it.trim().toLongOrNull() }
+        for (rowId in rowIds) {
+            val imported = db.evidenceDao().byRowId(rowId) ?: continue
+            val before = db.evidenceDao().previousFor(imported.windowId, rowId)
+            val restore = if (before != null && !before.deleted) {
+                before.copy(rowId = 0, note = "Restored — automatic import undone")
+            } else {
+                imported.copy(rowId = 0, deleted = true, note = "Removed — automatic import undone")
+            }
+            db.evidenceDao().insert(restore)
+        }
+        inbox.upsertImportRecord(record.copy(undone = true))
+        logEvent(record.accountId, null, "import_undone", "Automatic import undone: ${record.summary}.")
+        return true
     }
 
     suspend fun deleteWindow(accountId: String, windowId: String) {

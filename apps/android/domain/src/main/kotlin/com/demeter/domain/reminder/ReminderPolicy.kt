@@ -1,7 +1,9 @@
 package com.demeter.domain.reminder
 
 import com.demeter.domain.model.CapacityState
+import com.demeter.domain.model.CyclePolicy
 import com.demeter.domain.model.FreshnessPolicy
+import com.demeter.domain.model.ResetCadence
 import com.demeter.domain.model.UsageWindow
 import java.time.Duration
 import java.time.Instant
@@ -28,11 +30,12 @@ object ReminderPolicy {
     fun desiredTriggers(
         rule: ReminderRule,
         window: UsageWindow,
+        cadence: ResetCadence,
         now: Instant,
         zone: ZoneId,
     ): List<PlannedTrigger> {
         if (!rule.enabled) return emptyList()
-        val resetAt = window.resetAt ?: return emptyList()
+        val resetAt = CyclePolicy.current(window, cadence, now).resetAt ?: return emptyList()
         if (!resetAt.isAfter(now)) return emptyList()
 
         return rule.leadMinutes.mapNotNull { lead ->
@@ -93,7 +96,9 @@ object ReminderPolicy {
     fun evaluateAtDelivery(
         rule: ReminderRule,
         window: UsageWindow,
+        cadence: ResetCadence,
         expectedResetAt: Instant,
+        leadMinutes: Int,
         now: Instant,
     ): DeliveryDecision {
         if (!rule.enabled) {

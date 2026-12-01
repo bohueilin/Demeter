@@ -30,7 +30,31 @@ interface AccountDao {
 @Dao
 interface EvidenceDao {
     @Insert
-    suspend fun insert(evidence: WindowEvidenceEntity)
+    suspend fun insert(evidence: WindowEvidenceEntity): Long
+
+    @Query("SELECT * FROM window_evidence WHERE rowId = :rowId")
+    suspend fun byRowId(rowId: Long): WindowEvidenceEntity?
+
+    /** The row that was current for [windowId] just before [rowId] was written. */
+    @Query(
+        """SELECT * FROM window_evidence WHERE windowId = :windowId AND rowId < :rowId
+           ORDER BY rowId DESC LIMIT 1""",
+    )
+    suspend fun previousFor(windowId: String, rowId: Long): WindowEvidenceEntity?
+
+    @Query(
+        """SELECT windowId, resetAtEpochSec FROM window_evidence
+           WHERE deleted = 0 AND resetAtEpochSec IS NOT NULL
+           ORDER BY observedAtEpochSec, rowId""",
+    )
+    fun resetHistory(): Flow<List<ResetPoint>>
+
+    @Query(
+        """SELECT windowId, resetAtEpochSec FROM window_evidence
+           WHERE deleted = 0 AND resetAtEpochSec IS NOT NULL
+           ORDER BY observedAtEpochSec, rowId""",
+    )
+    suspend fun resetHistoryOnce(): List<ResetPoint>
 
     @Query(
         """SELECT * FROM window_evidence WHERE rowId IN
@@ -108,4 +132,70 @@ interface ReminderDao {
 
     @Query("SELECT * FROM reminder_events WHERE accountId = :accountId ORDER BY id DESC LIMIT 50")
     fun eventsForAccount(accountId: String): Flow<List<ReminderEventEntity>>
+}
+
+@Dao
+interface InboxDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLedger(entry: InboxLedgerEntity)
+
+    @Query("SELECT * FROM inbox_ledger WHERE source = :source AND documentId = :documentId")
+    suspend fun ledgerEntry(source: String, documentId: String): InboxLedgerEntity?
+
+    @Query("SELECT COUNT(*) FROM inbox_ledger WHERE source = :source AND outcome = 'IMPORTED' AND processedAtEpochSec >= :sinceEpochSec")
+    fun importedSince(source: String, sinceEpochSec: Long): Flow<Int>
+
+    @Query("DELETE FROM inbox_ledger WHERE source = :source")
+    suspend fun clearLedger(source: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPending(pending: PendingImportEntity)
+
+    @Query("SELECT * FROM pending_imports ORDER BY capturedAtEpochSec DESC")
+    fun pending(): Flow<List<PendingImportEntity>>
+
+    @Query("SELECT * FROM pending_imports WHERE id = :id")
+    suspend fun pendingById(id: String): PendingImportEntity?
+
+    @Query("DELETE FROM pending_imports WHERE id = :id")
+    suspend fun deletePending(id: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertImportRecord(record: ImportRecordEntity)
+
+    @Query("SELECT * FROM import_records WHERE importId = :importId")
+    suspend fun importRecord(importId: String): ImportRecordEntity?
+}
+
+@Dao
+interface BridgeDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPairing(pairing: BridgePairingEntity)
+
+    @Query("SELECT * FROM bridge_pairings")
+    fun pairings(): Flow<List<BridgePairingEntity>>
+
+    @Query("SELECT * FROM bridge_pairings")
+    suspend fun pairingsOnce(): List<BridgePairingEntity>
+
+    @Query("SELECT * FROM bridge_pairings WHERE bridgeId = :bridgeId")
+    suspend fun pairing(bridgeId: String): BridgePairingEntity?
+
+    @Query("DELETE FROM bridge_pairings WHERE bridgeId = :bridgeId")
+    suspend fun deletePairing(bridgeId: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLink(link: BridgeWindowLinkEntity)
+
+    @Query("SELECT * FROM bridge_window_links")
+    fun links(): Flow<List<BridgeWindowLinkEntity>>
+
+    @Query("SELECT * FROM bridge_window_links WHERE windowKey = :windowKey")
+    suspend fun link(windowKey: String): BridgeWindowLinkEntity?
+
+    @Query("DELETE FROM bridge_window_links WHERE bridgeId = :bridgeId")
+    suspend fun deleteLinksFor(bridgeId: String)
+
+    @Query("DELETE FROM bridge_window_links WHERE accountId = :accountId")
+    suspend fun deleteLinksForAccount(accountId: String)
 }

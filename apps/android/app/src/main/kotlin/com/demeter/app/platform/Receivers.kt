@@ -58,10 +58,11 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
         if (entry.state != "SCHEDULED") return
 
         val rule = repo.ruleById(entry.ruleId)
-        val window = repo.latestForWindow(entry.windowId)
+        val state = repo.windowStateFor(entry.windowId)
+        val window = state?.window
         val accountEntity = app.container.db.accountDao().account(entry.accountId)
 
-        if (rule == null || window == null || accountEntity == null) {
+        if (rule == null || state == null || window == null || accountEntity == null) {
             dao.updateScheduledState(requestCode, "CANCELLED", "data removed before delivery", null)
             repo.logEvent(entry.accountId, entry.windowId, "suppressed", "A reminder was cancelled because its account or window was removed.")
             return
@@ -70,7 +71,9 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
         val decision = ReminderPolicy.evaluateAtDelivery(
             rule = rule,
             window = window,
+            cadence = state.cadence,
             expectedResetAt = Instant.ofEpochSecond(entry.resetAtEpochSec),
+            leadMinutes = entry.leadMinutes,
             now = now,
         )
 
@@ -93,6 +96,7 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                 NotificationHelper.postReminder(
                     app, entry.logicalId, domainAccount, window, decision,
                     resetAt = Instant.ofEpochSecond(entry.resetAtEpochSec),
+                    cadence = state.cadence,
                 )
                 dao.updateScheduledState(requestCode, "DELIVERED", null, now.epochSecond)
                 val plannedAt = Instant.ofEpochSecond(entry.triggerAtEpochSec)
@@ -100,7 +104,11 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                 val timing = if (delay <= ON_TIME_BAND) "on time" else "delayed ${TimeFormat.span(delay)} by Android"
                 repo.logEvent(
                     entry.accountId, entry.windowId, "delivered",
-                    "Reminder delivered $timing (${TimeFormat.leadPhrase(entry.leadMinutes)} before reset).",
+                    if (entry.leadMinutes == 0) {
+                        "Reset notice delivered $timing."
+                    } else {
+                        "Reminder delivered $timing (${TimeFormat.leadPhrase(entry.leadMinutes)} before reset)."
+                    },
                 )
             }
 
@@ -109,6 +117,8 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                 repo.logEvent(entry.accountId, entry.windowId, "suppressed", "Reminder not sent: ${decision.reason}")
             }
         }
+        // A delivery near a reset is the natural moment to plan the next projected cycle.
+        app.container.reconciler.reconcile("delivery")
     }
 }
 

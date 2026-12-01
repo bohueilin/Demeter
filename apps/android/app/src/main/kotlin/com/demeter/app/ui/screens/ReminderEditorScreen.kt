@@ -54,7 +54,8 @@ import com.demeter.app.platform.NotificationHelper
 import com.demeter.app.platform.TimeFormat
 import com.demeter.app.ui.DemeterViewModel
 import com.demeter.domain.model.CapacityState
-import com.demeter.domain.model.UsageWindow
+import com.demeter.domain.model.WindowState
+import com.demeter.domain.reminder.AT_RESET_LEAD_MINUTES
 import com.demeter.domain.reminder.DeliveryDecision
 import com.demeter.domain.reminder.EvidencePolicy
 import com.demeter.domain.reminder.LEAD_TIME_CHOICES_MINUTES
@@ -78,7 +79,7 @@ fun ReminderEditorScreen(
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
-    var window by remember { mutableStateOf<UsageWindow?>(null) }
+    var state by remember { mutableStateOf<WindowState?>(null) }
     var leads by remember { mutableStateOf(setOf(240, 60)) }
     var evidencePolicy by remember { mutableStateOf(EvidencePolicy.LAST_KNOWN) }
     var remindWhenUnknown by remember { mutableStateOf(false) }
@@ -90,9 +91,14 @@ fun ReminderEditorScreen(
     var savedBlocked by remember { mutableStateOf(false) }
     val now by nowTicker()
 
+    // The editor previews the CURRENT cycle: a passed fixed weekly reset is shown rolled
+    // forward (projected), exactly as the reconciler will schedule it.
+    val window = state?.at(now)
+
     LaunchedEffect(windowId) {
-        val w = viewModel.repo.latestForWindow(windowId)
-        window = w
+        val loaded = viewModel.repo.windowStateFor(windowId)
+        state = loaded
+        val w = loaded?.at(Instant.now())
         val existing = viewModel.repo.ruleForWindow(windowId)
         if (existing != null) {
             ruleId = existing.id
@@ -171,7 +177,7 @@ fun ReminderEditorScreen(
                     FilterChip(
                         selected = lead in leads,
                         onClick = { leads = if (lead in leads) leads - lead else leads + lead },
-                        label = { Text(TimeFormat.leadPhrase(lead) + " before") },
+                        label = { Text(leadChipLabel(lead)) },
                     )
                 }
             }
@@ -283,7 +289,9 @@ fun ReminderEditorScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         } else {
-                            when (val d = ReminderPolicy.evaluateAtDelivery(buildRule().copy(enabled = true), w, resetAt, now)) {
+                            val previewLead = leads.filter { it > 0 }.minOrNull() ?: 60
+                            val raw = state ?: return@Column
+                            when (val d = ReminderPolicy.evaluateAtDelivery(buildRule().copy(enabled = true), raw.window, raw.cadence, resetAt, previewLead, now)) {
                                 is DeliveryDecision.Deliver -> {
                                     val remaining = (w.capacity as? CapacityState.Known)?.remainingPercent
                                     val title = when (d.intent) {
@@ -294,6 +302,7 @@ fun ReminderEditorScreen(
                                             } else {
                                                 "Resets ${TimeFormat.untilPhrase(resetAt, now)} — check what remains"
                                             }
+                                        ReminderIntent.RESET_HAPPENED -> "${w.label} has reset — your allowance is back"
                                     }
                                     Text("🔔 $title", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                                 }
@@ -370,3 +379,7 @@ fun ReminderEditorScreen(
         )
     }
 }
+
+/** "At reset" for the lead-0 notice; "3d before" style for warnings. */
+internal fun leadChipLabel(lead: Int): String =
+    if (lead == AT_RESET_LEAD_MINUTES) "At reset" else TimeFormat.leadPhrase(lead) + " before"

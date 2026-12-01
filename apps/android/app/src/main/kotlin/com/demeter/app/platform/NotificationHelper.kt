@@ -13,7 +13,9 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.demeter.app.MainActivity
 import com.demeter.app.R
+import com.demeter.domain.model.CadenceKind
 import com.demeter.domain.model.MonitoredAccount
+import com.demeter.domain.model.ResetCadence
 import com.demeter.domain.model.UsageWindow
 import com.demeter.domain.reminder.DeliveryDecision
 import com.demeter.domain.reminder.ReminderIntent
@@ -70,24 +72,46 @@ object NotificationHelper {
         window: UsageWindow,
         deliver: DeliveryDecision.Deliver,
         resetAt: Instant,
+        cadence: ResetCadence,
     ) {
+        val provider = account.provider
         val resetPhrase = TimeFormat.untilPhrase(resetAt)
         val asOfPhrase = TimeFormat.agoPhrase(deliver.asOf)
+        // The stored evidence names an earlier reset: this reminder is for a projected cycle.
+        val projected = window.resetAt != resetAt
         val (title, body) = when (deliver.intent) {
             ReminderIntent.ALLOWANCE ->
                 "${account.nickname}: ${deliver.remainingPercent}% left · resets $resetPhrase" to
-                    "${window.label} (${account.provider.displayLabel}). Based on your update $asOfPhrase. Use it before it resets."
+                    "${window.label} (${provider.displayLabel}). Based on your update $asOfPhrase. Use it before it resets."
 
             ReminderIntent.CHECK_USAGE ->
-                if (deliver.remainingPercent != null) {
-                    "${account.nickname}: ${window.label} resets $resetPhrase" to
-                        "You had ${deliver.remainingPercent}% left as of $asOfPhrase. Open Demeter to update what remains."
+                when {
+                    projected ->
+                        "${account.nickname}: ${window.label} resets $resetPhrase" to
+                            "Projected from your fixed ${window.label.lowercase()} reset. Open your ${provider.displayLabel} usage page to see what remains."
+                    deliver.remainingPercent != null ->
+                        "${account.nickname}: ${window.label} resets $resetPhrase" to
+                            "You had ${deliver.remainingPercent}% left as of $asOfPhrase. Open your usage page to update what remains."
+                    else ->
+                        "${account.nickname}: ${window.label} resets $resetPhrase" to
+                            "Remaining usage is not available. Check your ${provider.displayLabel} usage and update Demeter."
+                }
+
+            ReminderIntent.RESET_HAPPENED ->
+                if (cadence.kind == CadenceKind.STARTS_ON_USE) {
+                    "${account.nickname}: ${window.label} period ended" to
+                        "A fresh ${provider.displayLabel} allowance starts the next time you use it."
                 } else {
-                    "${account.nickname}: ${window.label} resets $resetPhrase" to
-                        "Remaining usage is not available. Check your ${account.provider.displayLabel} usage and update Demeter."
+                    "${account.nickname}: ${window.label} has reset" to
+                        "Your ${provider.displayLabel} allowance is back."
                 }
         }
-        post(context, logicalId, title, body, account.id)
+        val action = if (deliver.intent == ReminderIntent.RESET_HAPPENED) {
+            "Open ${provider.displayLabel}" to ProviderLinks.viewIntent(ProviderLinks.homeUrl(provider))
+        } else {
+            "Open usage page" to ProviderLinks.viewIntent(ProviderLinks.usageUrl(provider))
+        }
+        post(context, logicalId, title, body, account.id, action)
     }
 
     fun postTest(context: Context) {
@@ -100,7 +124,14 @@ object NotificationHelper {
         )
     }
 
-    private fun post(context: Context, tag: String, title: String, body: String, accountId: String?) {
+    private fun post(
+        context: Context,
+        tag: String,
+        title: String,
+        body: String,
+        accountId: String?,
+        action: Pair<String, Intent>? = null,
+    ) {
         if (!canPost(context)) return
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -131,6 +162,18 @@ object NotificationHelper {
             .setAutoCancel(true)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(publicVersion)
+
+        // One-tap path to the provider's own usage screen: a screenshot there is all the
+        // Screenshot Inbox needs to update Demeter.
+        action?.let { (label, target) ->
+            val pending = PendingIntent.getActivity(
+                context,
+                "$tag:action".hashCode(),
+                target,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            builder.addAction(R.drawable.ic_notification, label, pending)
+        }
 
         // Optional "Email" action — hands this reminder to the user's mail app, pre-filled.
         // Tapping a notification action is user interaction, so opening the composer is allowed;

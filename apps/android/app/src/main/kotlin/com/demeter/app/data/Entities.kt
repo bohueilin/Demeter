@@ -79,3 +79,72 @@ data class ReminderEventEntity(
     val type: String,
     val message: String,
 )
+
+/** One window's recorded reset, in observation order — input to cadence learning. */
+data class ResetPoint(
+    val windowId: String,
+    val resetAtEpochSec: Long,
+)
+
+/**
+ * One row per file an inbox has looked at, so nothing is processed twice. Holds no image,
+ * no recognised text — only the file's identity, what happened, and the import it produced.
+ */
+@Entity(tableName = "inbox_ledger", primaryKeys = ["source", "documentId"])
+data class InboxLedgerEntity(
+    val source: String, // SCREENSHOTS | BRIDGE
+    val documentId: String,
+    val lastModifiedEpochMs: Long,
+    val processedAtEpochSec: Long,
+    val outcome: String, // IMPORTED | NEEDS_REVIEW | NOT_USAGE | UNREADABLE | ACCEPTED | REJECTED
+    val importId: String?,
+)
+
+/** An import Demeter would not apply on its own; it waits in Review for one tap. */
+@Entity(tableName = "pending_imports")
+data class PendingImportEntity(
+    @PrimaryKey val id: String,
+    val createdAtEpochSec: Long,
+    val source: String, // SCREENSHOT
+    val provider: String?, // best guess; null when the screen did not say
+    val capturedAtEpochSec: Long, // when the screenshot was taken, not when it was scanned
+    val windowsJson: String, // the parsed windows; see ImportCodec
+    val reason: String, // plain language: why it needs a person
+)
+
+/** Evidence rows written by one automatic import, so Undo can restore what was there before. */
+@Entity(tableName = "import_records")
+data class ImportRecordEntity(
+    @PrimaryKey val importId: String,
+    val createdAtEpochSec: Long,
+    val source: String,
+    val accountId: String,
+    val evidenceRowIdsCsv: String,
+    val summary: String,
+    val undone: Boolean,
+)
+
+/** A Mac bridge the user paired by confirming its key fingerprint. Holds a public key only. */
+@Entity(tableName = "bridge_pairings")
+data class BridgePairingEntity(
+    @PrimaryKey val bridgeId: String,
+    val name: String,
+    val publicKeyB64: String, // SubjectPublicKeyInfo DER, base64
+    val keyId: String,
+    val pairedAtEpochSec: Long,
+    val lastSeq: Long,
+    val lastIssuedAtEpochSec: Long?,
+    val lastCheckedAtEpochSec: Long?,
+    val lastStatus: String?,
+)
+
+/** Maps one bridge-reported window to the Demeter account window it updates. */
+@Entity(tableName = "bridge_window_links")
+data class BridgeWindowLinkEntity(
+    @PrimaryKey val windowKey: String,
+    val bridgeId: String,
+    val accountId: String,
+    val windowId: String,
+    val label: String,
+    val linkedAtEpochSec: Long,
+)

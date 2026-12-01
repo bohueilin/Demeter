@@ -2,6 +2,7 @@ package com.demeter.domain
 
 import com.demeter.domain.model.CapacityState
 import com.demeter.domain.model.ConfirmationState
+import com.demeter.domain.model.ResetCadence
 import com.demeter.domain.model.SourceType
 import com.demeter.domain.model.UsageWindow
 import com.demeter.domain.model.WindowKind
@@ -53,7 +54,7 @@ class ReminderPolicyTest {
 
     @Test
     fun `desired triggers created for each future lead time with deterministic ids`() {
-        val triggers = ReminderPolicy.desiredTriggers(rule(), window(), now, zone)
+        val triggers = ReminderPolicy.desiredTriggers(rule(), window(), ResetCadence.UNKNOWN, now, zone)
         assertEquals(2, triggers.size)
         val resetEpoch = window().resetAt!!.epochSecond
         assertEquals("demeter:acct1:win1:$resetEpoch:240", triggers[0].logicalId)
@@ -64,22 +65,22 @@ class ReminderPolicyTest {
     fun `past lead times are skipped`() {
         // reset in 2h: the 4h lead is already in the past, only the 1h lead remains
         val w = window(resetAt = now.plus(Duration.ofHours(2)))
-        val triggers = ReminderPolicy.desiredTriggers(rule(), w, now, zone)
+        val triggers = ReminderPolicy.desiredTriggers(rule(), w, ResetCadence.UNKNOWN, now, zone)
         assertEquals(listOf(60), triggers.map { it.leadMinutes })
     }
 
     @Test
     fun `no triggers when reset unknown or rule disabled`() {
-        assertTrue(ReminderPolicy.desiredTriggers(rule(), window(resetAt = null), now, zone).isEmpty())
-        assertTrue(ReminderPolicy.desiredTriggers(rule(enabled = false), window(), now, zone).isEmpty())
+        assertTrue(ReminderPolicy.desiredTriggers(rule(), window(resetAt = null), ResetCadence.UNKNOWN, now, zone).isEmpty())
+        assertTrue(ReminderPolicy.desiredTriggers(rule(enabled = false), window(), ResetCadence.UNKNOWN, now, zone).isEmpty())
     }
 
     @Test
     fun `moved reset time changes logical ids`() {
         val w1 = window()
         val w2 = window(resetAt = now.plus(Duration.ofHours(9)))
-        val ids1 = ReminderPolicy.desiredTriggers(rule(), w1, now, zone).map { it.logicalId }.toSet()
-        val ids2 = ReminderPolicy.desiredTriggers(rule(), w2, now, zone).map { it.logicalId }.toSet()
+        val ids1 = ReminderPolicy.desiredTriggers(rule(), w1, ResetCadence.UNKNOWN, now, zone).map { it.logicalId }.toSet()
+        val ids2 = ReminderPolicy.desiredTriggers(rule(), w2, ResetCadence.UNKNOWN, now, zone).map { it.logicalId }.toSet()
         assertTrue(ids1.intersect(ids2).isEmpty())
     }
 
@@ -90,7 +91,7 @@ class ReminderPolicyTest {
         val resetLocal = Instant.parse("2026-07-13T11:30:00Z") // 07:30 EDT
         val w = window(resetAt = resetLocal)
         val r = rule(leads = listOf(270), quietStart = 22 * 60, quietEnd = 7 * 60) // 4.5h lead → 03:00 EDT
-        val triggers = ReminderPolicy.desiredTriggers(r, w, now, zone)
+        val triggers = ReminderPolicy.desiredTriggers(r, w, ResetCadence.UNKNOWN, now, zone)
         assertEquals(1, triggers.size)
         assertEquals(Instant.parse("2026-07-13T11:00:00Z"), triggers[0].triggerAt) // 07:00 EDT
         assertEquals(Instant.parse("2026-07-13T07:00:00Z"), triggers[0].shiftedFrom) // 03:00 EDT
@@ -98,7 +99,7 @@ class ReminderPolicyTest {
 
     @Test
     fun `delivery with current evidence is an allowance reminder`() {
-        val d = ReminderPolicy.evaluateAtDelivery(rule(), window(), window().resetAt!!, now)
+        val d = ReminderPolicy.evaluateAtDelivery(rule(), window(), ResetCadence.UNKNOWN, window().resetAt!!, 60, now)
         val deliver = d as DeliveryDecision.Deliver
         assertEquals(ReminderIntent.ALLOWANCE, deliver.intent)
         assertEquals(60, deliver.remainingPercent)
@@ -107,7 +108,7 @@ class ReminderPolicyTest {
     @Test
     fun `delivery with stale evidence downgrades to check-usage under last-known policy`() {
         val stale = window(observedAt = now.minus(Duration.ofHours(20)))
-        val d = ReminderPolicy.evaluateAtDelivery(rule(), stale, stale.resetAt!!, now)
+        val d = ReminderPolicy.evaluateAtDelivery(rule(), stale, ResetCadence.UNKNOWN, stale.resetAt!!, 60, now)
         val deliver = d as DeliveryDecision.Deliver
         assertEquals(ReminderIntent.CHECK_USAGE, deliver.intent)
     }
@@ -115,9 +116,7 @@ class ReminderPolicyTest {
     @Test
     fun `delivery with stale evidence suppresses under current-only policy`() {
         val stale = window(observedAt = now.minus(Duration.ofHours(20)))
-        val d = ReminderPolicy.evaluateAtDelivery(
-            rule(policy = EvidencePolicy.CURRENT_ONLY), stale, stale.resetAt!!, now,
-        )
+        val d = ReminderPolicy.evaluateAtDelivery(rule(policy = EvidencePolicy.CURRENT_ONLY), stale, ResetCadence.UNKNOWN, stale.resetAt!!, 60, now)
         assertEquals("evidence_too_old", (d as DeliveryDecision.Suppress).reasonCode)
     }
 
@@ -126,22 +125,22 @@ class ReminderPolicyTest {
         val exhausted = window(capacity = CapacityState.Exhausted)
         assertEquals(
             "exhausted",
-            (ReminderPolicy.evaluateAtDelivery(rule(), exhausted, exhausted.resetAt!!, now) as DeliveryDecision.Suppress).reasonCode,
+            (ReminderPolicy.evaluateAtDelivery(rule(), exhausted, ResetCadence.UNKNOWN, exhausted.resetAt!!, 60, now) as DeliveryDecision.Suppress).reasonCode,
         )
         val low = window(capacity = CapacityState.Known(5))
         assertEquals(
             "below_threshold",
-            (ReminderPolicy.evaluateAtDelivery(rule(), low, low.resetAt!!, now) as DeliveryDecision.Suppress).reasonCode,
+            (ReminderPolicy.evaluateAtDelivery(rule(), low, ResetCadence.UNKNOWN, low.resetAt!!, 60, now) as DeliveryDecision.Suppress).reasonCode,
         )
     }
 
     @Test
     fun `unknown remaining respects the explicit opt-in`() {
         val unknown = window(capacity = CapacityState.UnknownLimit())
-        val suppressed = ReminderPolicy.evaluateAtDelivery(rule(), unknown, unknown.resetAt!!, now)
+        val suppressed = ReminderPolicy.evaluateAtDelivery(rule(), unknown, ResetCadence.UNKNOWN, unknown.resetAt!!, 60, now)
         assertEquals("remaining_unknown", (suppressed as DeliveryDecision.Suppress).reasonCode)
 
-        val opted = ReminderPolicy.evaluateAtDelivery(rule(remindWhenUnknown = true), unknown, unknown.resetAt!!, now)
+        val opted = ReminderPolicy.evaluateAtDelivery(rule(remindWhenUnknown = true), unknown, ResetCadence.UNKNOWN, unknown.resetAt!!, 60, now)
         val deliver = opted as DeliveryDecision.Deliver
         assertEquals(ReminderIntent.CHECK_USAGE, deliver.intent)
         assertNull(deliver.remainingPercent)
@@ -150,11 +149,11 @@ class ReminderPolicyTest {
     @Test
     fun `changed or passed reset suppresses at delivery`() {
         val w = window()
-        val changed = ReminderPolicy.evaluateAtDelivery(rule(), w, w.resetAt!!.plusSeconds(600), now)
+        val changed = ReminderPolicy.evaluateAtDelivery(rule(), w, ResetCadence.UNKNOWN, w.resetAt!!.plusSeconds(600), 60, now)
         assertEquals("reset_changed", (changed as DeliveryDecision.Suppress).reasonCode)
 
         val passed = window(resetAt = now.minusSeconds(60))
-        val d = ReminderPolicy.evaluateAtDelivery(rule(), passed, passed.resetAt!!, now)
+        val d = ReminderPolicy.evaluateAtDelivery(rule(), passed, ResetCadence.UNKNOWN, passed.resetAt!!, 60, now)
         assertEquals("reset_passed", (d as DeliveryDecision.Suppress).reasonCode)
     }
 }

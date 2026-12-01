@@ -1,0 +1,143 @@
+# Demeter Bridge protocol v1
+
+The contract between `demeter-bridge` (a read-only collector on the owner's Mac) and the
+Demeter Android app. Demeter has no network permission, so the bridge never talks to the
+phone directly: it writes two small files into a folder the phone can read, and a
+**carrier** moves them there (`adb push` today; a synced folder later).
+
+Design rationale: [`docs/plans/2026-11-28-automatic-capture-design.md`](plans/2026-11-28-automatic-capture-design.md) §6.
+
+## Folder
+
+The phone folder is `Documents/DemeterBridge/` in shared storage
+(`/sdcard/Documents/DemeterBridge/` over adb). The user grants Demeter read access to it once
+through the system folder picker. It holds exactly two files:
+
+| File | Written when | Purpose |
+|---|---|---|
+| `demeter-bridge-pairing.json` | `demeter-bridge setup` / `pair` | Announces the bridge's public key |
+| `demeter-bridge.json` | every successful `demeter-bridge run` | The latest signed snapshot |
+
+Carriers replace files atomically: write `<name>.tmp`, then rename over `<name>`.
+
+## Keys and fingerprint
+
+- Algorithm: ECDSA on NIST P-256 with SHA-256 (`SHA256withECDSA` on Android).
+- The private key lives only on the Mac, mode 0600; it is never copied anywhere.
+- `public_key` is the SubjectPublicKeyInfo DER encoding, base64 (standard alphabet, padded).
+  For P-256 it is 91 bytes.
+- `key_id` = the first 16 bytes of SHA-256(SPKI DER), as 32 lowercase hex characters.
+- **Fingerprint** shown to people = `key_id` upper-cased in groups of four separated by
+  spaces, e.g. `7F3A 91C2 0B4D 88E1 5A2C 9D03 E6F7 1B28`. The Mac prints it; the phone shows
+  it; the user confirms they match. That confirmation is the trust anchor.
+
+## Pairing file
+
+```json
+{
+  "format": "demeter.bridge.pairing/1",
+  "bridge_id": "b5c0d7a2-3f1e-4c9a-9e7b-1d2c3b4a5f60",
+  "name": "Mac mini",
+  "public_key": "<base64 SPKI DER>",
+  "key_id": "7f3a91c20b4d88e15a2c9d03e6f71b28",
+  "created_at": 1795900000
+}
+```
+
+The phone recomputes `key_id` from `public_key` and rejects the file if they differ. A
+pairing file is only ever a *proposal*: nothing is trusted until the user confirms the
+fingerprint in Demeter. Once paired, a different key for the same `bridge_id` requires the
+user to re-pair; envelopes signed by an unpaired key are ignored.
+
+## Snapshot envelope
+
+```json
+{
+  "format": "demeter.bridge/1",
+  "key_id": "7f3a91c20b4d88e15a2c9d03e6f71b28",
+  "payload": "<base64 of the exact UTF-8 bytes of the payload JSON>",
+  "sig": "<base64 DER-encoded ECDSA signature over those same bytes>"
+}
+```
+
+The signature covers the **decoded payload bytes**, so no JSON canonicalisation is needed.
+The signature is ASN.1 DER (X9.62), 70–72 bytes — not raw r‖s.
+
+### Payload
+
+```json
+{
+  "v": 1,
+  "bridge_id": "b5c0d7a2-3f1e-4c9a-9e7b-1d2c3b4a5f60",
+  "seq": 412,
+  "issued_at": 1795901100,
+  "windows": [
+    {
+      "provider": "OPENAI",
+      "collector": "codex",
+      "limit_id": "codex",
+      "window_minutes": 10080,
+      "used_percent": 17.0,
+      "resets_at": 1795925248,
+      "observed_at": 1795901073,
+      "plan": "prolite",
+      "feed": "codex-app-server",
+      "feed_basis": "documented"
+    }
+  ],
+  "collectors": [
+    { "id": "codex", "status": "ok", "detail": null },
+    { "id": "claude", "status": "unavailable", "detail": "No usage report for this login." }
+  ]
+}
+```
+
+| Field | Type | Rules |
+|---|---|---|
+| `v` | int | Must be `1`. |
+| `bridge_id` | string | Must equal the paired bridge's id. |
+| `seq` | int | Strictly increasing per bridge, persisted on the Mac. The phone rejects `seq` ≤ the last accepted. |
+| `issued_at` | int, epoch seconds | The phone rejects envelopes more than 24 h in the future. |
+| `windows[]` | array | May be empty (every collector failed). |
+| `provider` | string | A Demeter `Provider` enum name: `OPENAI`, `ANTHROPIC`, `GOOGLE`, `PERPLEXITY`, `MUSE`. |
+| `collector` | string | `codex`, `codex-rollout`, `claude`. |
+| `limit_id` | string | The vendor's bucket id (`codex`, `codex_other`, …); `"default"` when the vendor has none. |
+| `window_minutes` | int or null | Window length. Classify by this, never by slot position. |
+| `used_percent` | number or null | Percent **used**, 0–100. Vendors can report > 100; the bridge clamps to 0–100. Null when unknown. |
+| `resets_at` | int or null | Epoch **seconds** of the next reset. Null when the vendor gave none. |
+| `observed_at` | int, epoch seconds | When the vendor value was read. Becomes the evidence's observation time on the phone. |
+| `plan` | string or null | Vendor plan label, informational only. |
+| `feed` | string | `codex-app-server`, `codex-rollout`, `claude-usage-report`. |
+| `feed_basis` | string | `documented` or `observed` (first-party but undocumented). |
+| `collectors[]` | array | Health of every enabled collector: `status` ∈ `ok`, `unavailable`, `error`; `detail` is one plain-language sentence or null. |
+
+**Window key** (stable identity used for linking on the phone):
+`<provider>/<collector-family>/<limit_id>/<window_minutes or "none">`, where the collector
+family is `codex` for both `codex` and `codex-rollout`, so a fallback read updates the same
+window.
+
+### Units and normalisation (the bridge does this, not the phone)
+
+| Vendor feed | Vendor unit | Normalised |
+|---|---|---|
+| Codex app-server | `usedPercent` integer, `windowDurationMins`, `resetsAt` epoch s | as-is |
+| Codex rollout | `used_percent` float (may exceed 100), `window_minutes`, `resets_at` epoch s | clamp |
+| Claude usage report | `percent` used, ISO 8601 `resets_at` | ISO → epoch s |
+
+## Phone acceptance rules (in order)
+
+1. `format` is `demeter.bridge/1`; `key_id` belongs to a paired bridge.
+2. The signature verifies against that bridge's pinned public key.
+3. The payload parses; `v == 1`; `bridge_id` matches the pairing.
+4. `seq` > last accepted `seq`; `issued_at` ≤ now + 24 h.
+5. Each window: unknown `provider` values and malformed numbers are skipped individually,
+   never failing the whole envelope.
+
+Rejected envelopes change nothing and are recorded once in the audit log in plain language.
+
+## What a bridge must never do
+
+- Read, store, or forward a provider credential, token, cookie, or `auth.json`.
+- Call a private or undocumented provider endpoint, or send a prompt.
+- Put anything in the payload beyond the fields above (no email, no hostname beyond the
+  user-visible `name`, no prompts, no file paths).

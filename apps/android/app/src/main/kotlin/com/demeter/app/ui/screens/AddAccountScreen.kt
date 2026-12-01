@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -78,26 +80,33 @@ fun AddAccountScreen(
         Column(
             Modifier
                 .padding(padding)
+                .verticalScroll(rememberScrollState())
                 .padding(20.dp),
         ) {
             Text("Choose a provider", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
             Spacer(Modifier.height(12.dp))
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Provider.entries.forEach { p ->
-                    ProviderCard(
-                        provider = p,
-                        selected = provider == p,
-                        onClick = { provider = p },
-                        modifier = Modifier.weight(1f),
-                    )
+            // Three per row keeps every tile large enough to read at a glance; a short last
+            // row is padded so tiles never stretch to fill it.
+            Provider.entries.chunked(3).forEachIndexed { rowIndex, rowProviders ->
+                if (rowIndex > 0) Spacer(Modifier.height(12.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    rowProviders.forEach { p ->
+                        ProviderCard(
+                            provider = p,
+                            selected = provider == p,
+                            onClick = { provider = p },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    repeat(3 - rowProviders.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
             Spacer(Modifier.height(10.dp))
             Text(
-                "Identified by name only — Demeter never signs in to your ${provider.accountNoun} or asks for a password. Independent app, not affiliated with OpenAI, Anthropic, or Google.",
+                "Identified by name only — Demeter never signs in to your ${provider.accountNoun} or asks for a password. Independent app, not affiliated with OpenAI, Anthropic, Google, Perplexity, or Meta.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -150,7 +159,7 @@ private fun ProviderCard(
     Card(
         onClick = onClick,
         modifier = modifier
-            .height(150.dp)
+            .height(136.dp)
             .semantics {
                 this.selected = selected
                 this.role = Role.RadioButton
@@ -167,19 +176,7 @@ private fun ProviderCard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Box(
-                Modifier
-                    .size(56.dp)
-                    .clip(CircleShape)
-                    .background(Color.White),
-                contentAlignment = Alignment.Center,
-            ) {
-                Image(
-                    painter = painterResource(providerLogoRes(provider)),
-                    contentDescription = null,
-                    modifier = Modifier.size(40.dp),
-                )
-            }
+            ProviderBadge(provider, diameter = 52.dp)
             Spacer(Modifier.height(10.dp))
             Text(
                 provider.displayLabel,
@@ -195,12 +192,4 @@ private fun ProviderCard(
             )
         }
     }
-}
-
-// Selected-state borders: each measures >= 3:1 against its own 12%-tint container in
-// both themes (Anthropic 4.07:1, Google 4.26:1, OpenAI 3.53:1 light).
-private fun providerAccent(p: Provider): Color = when (p) {
-    Provider.OPENAI -> Color(0xFF10877A)
-    Provider.ANTHROPIC -> Color(0xFFAD5528)
-    Provider.GOOGLE -> Color(0xFF1A63DC)
 }

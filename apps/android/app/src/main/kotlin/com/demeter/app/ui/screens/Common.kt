@@ -1,8 +1,6 @@
 package com.demeter.app.ui.screens
 
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -44,8 +42,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.demeter.app.R
+import com.demeter.app.platform.ProviderLinks
 import com.demeter.app.platform.TimeFormat
 import com.demeter.domain.model.EvidenceAxis
 import com.demeter.domain.model.Provider
@@ -227,17 +229,25 @@ fun headlineRank(kind: WindowKind): Int = when (kind) {
 
 // ---- Provider identity & launch ----
 
+/** Bundled marks for providers that have one; others render as a monogram. */
 @DrawableRes
-fun providerLogoRes(provider: Provider): Int = when (provider) {
+fun providerLogoRes(provider: Provider): Int? = when (provider) {
     Provider.OPENAI -> R.drawable.ic_provider_openai
     Provider.ANTHROPIC -> R.drawable.ic_provider_anthropic
     Provider.GOOGLE -> R.drawable.ic_provider_google
+    Provider.PERPLEXITY, Provider.MUSE -> null
 }
 
-private fun providerHomeUrl(provider: Provider): String = when (provider) {
-    Provider.OPENAI -> "https://chatgpt.com"
-    Provider.ANTHROPIC -> "https://claude.ai"
-    Provider.GOOGLE -> "https://gemini.google.com/app"
+/**
+ * Identity colour per provider, chosen to clear 4.5:1 for white text (monograms) and 3:1 as
+ * a selection border against its own 12% tint.
+ */
+fun providerAccent(provider: Provider): Color = when (provider) {
+    Provider.OPENAI -> Color(0xFF10877A)
+    Provider.ANTHROPIC -> Color(0xFFAD5528)
+    Provider.GOOGLE -> Color(0xFF1A63DC)
+    Provider.PERPLEXITY -> Color(0xFF1B6E78)
+    Provider.MUSE -> Color(0xFF0A5CD6)
 }
 
 /**
@@ -245,26 +255,36 @@ private fun providerHomeUrl(provider: Provider): String = when (provider) {
  * browser otherwise). Demeter never loads it itself — that is why this needs no INTERNET
  * permission and leaves the app's no-network guarantee intact.
  */
-fun openProvider(context: Context, provider: Provider) {
-    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(providerHomeUrl(provider)))
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    runCatching { context.startActivity(intent) }
-}
+fun openProvider(context: Context, provider: Provider) = ProviderLinks.openHome(context, provider)
 
-/** Circular provider logo badge, on white so both marks read against any theme. */
+/** Opens the provider's usage page (or its app when it has no addressable one). */
+fun openUsagePage(context: Context, provider: Provider) = ProviderLinks.openUsage(context, provider)
+
+/** Circular provider badge: the bundled mark on white, or a monogram in the identity colour. */
 @Composable
 fun ProviderBadge(provider: Provider, modifier: Modifier = Modifier, diameter: Dp = 40.dp) {
+    val logo = providerLogoRes(provider)
     Box(
         modifier
             .size(diameter)
             .clip(CircleShape)
-            .background(Color.White),
+            .background(if (logo != null) Color.White else providerAccent(provider)),
         contentAlignment = Alignment.Center,
     ) {
-        Image(
-            painter = painterResource(providerLogoRes(provider)),
-            contentDescription = provider.displayLabel,
-            modifier = Modifier.size(diameter * 0.75f),
-        )
+        if (logo != null) {
+            Image(
+                painter = painterResource(logo),
+                contentDescription = provider.displayLabel,
+                modifier = Modifier.size(diameter * 0.75f),
+            )
+        } else {
+            Text(
+                provider.displayLabel.take(1),
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                fontSize = (diameter.value * 0.45f).sp,
+                modifier = Modifier.semantics { contentDescription = provider.displayLabel },
+            )
+        }
     }
 }

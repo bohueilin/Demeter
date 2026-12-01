@@ -3,11 +3,16 @@ package com.demeter.domain.model
 import java.time.Duration
 import java.time.Instant
 
-/** Providers are identified by text compatibility labels only — never logos. */
+/**
+ * Providers Demeter tracks. The enum name is persisted, so entries are only ever added.
+ * Display labels name the product people actually open, not the company.
+ */
 enum class Provider(val displayLabel: String, val accountNoun: String) {
     OPENAI("ChatGPT", "OpenAI account"),
     ANTHROPIC("Claude", "Anthropic account"),
     GOOGLE("Gemini", "Google account"),
+    PERPLEXITY("Perplexity", "Perplexity account"),
+    MUSE("Muse", "Meta account"),
 }
 
 /** Source is a stable fact about where evidence came from — it is not a freshness state. */
@@ -75,6 +80,16 @@ data class UsageWindow(
     val observedAt: Instant,
     val source: SourceType,
     val confirmation: ConfirmationState,
+    /**
+     * Non-null only on a projected cycle: the stored reset passed and a documented or
+     * learned fixed cadence rolled it forward. Projected windows never carry a percentage.
+     */
+    val projection: Projection? = null,
 ) {
     val effectiveDuration: Duration? get() = windowDuration ?: kind.defaultDuration
+}
+
+/** A window's latest evidence plus how its reset recurs; `at(now)` is what screens show. */
+data class WindowState(val window: UsageWindow, val cadence: ResetCadence) {
+    fun at(now: Instant): UsageWindow = CyclePolicy.current(window, cadence, now)
 }

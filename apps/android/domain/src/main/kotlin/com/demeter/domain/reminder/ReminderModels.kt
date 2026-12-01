@@ -17,10 +17,14 @@ enum class EvidencePolicy(val displayLabel: String, val description: String) {
     ),
 }
 
+/** Lead 0 means "when it resets": a notice that the allowance is back, not a warning. */
+const val AT_RESET_LEAD_MINUTES = 0
+
 val LEAD_TIME_CHOICES_MINUTES: List<Int> =
     listOf(
         7 * 24 * 60, 6 * 24 * 60, 5 * 24 * 60, 4 * 24 * 60, 3 * 24 * 60, // multi-day leads for weekly/monthly windows
         48 * 60, 24 * 60, 12 * 60, 8 * 60, 4 * 60, 2 * 60, 60,
+        AT_RESET_LEAD_MINUTES,
     )
 
 data class ReminderRule(
@@ -39,11 +43,11 @@ data class ReminderRule(
 )
 
 /**
- * Two reminder intents: an allowance reminder asserts remaining capacity from
- * sufficiently current evidence; a check-usage reminder only points at the reset
- * and asks the user to update what remains.
+ * Reminder intents: an allowance reminder asserts remaining capacity from sufficiently
+ * current evidence; a check-usage reminder only points at the reset and asks the user to
+ * update what remains; a reset-happened notice says the window has refilled (lead 0).
  */
-enum class ReminderIntent { ALLOWANCE, CHECK_USAGE }
+enum class ReminderIntent { ALLOWANCE, CHECK_USAGE, RESET_HAPPENED }
 
 enum class ReminderState { SCHEDULED, DELIVERED, SUPPRESSED, CANCELLED, BLOCKED }
 

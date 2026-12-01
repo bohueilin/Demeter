@@ -18,16 +18,21 @@ class Reconciler(
     private val alarmScheduler: AlarmScheduler,
 ) {
 
+    private companion object {
+        /** Routine passes that only log when they actually changed a schedule. */
+        val QUIET_REASONS = setOf("app_launch", "delivery", "maintenance", "inbox")
+    }
+
     suspend fun reconcile(reason: String) {
         val now = Instant.now()
         val zone = ZoneId.systemDefault()
         val rules = repo.rulesOnce()
-        val windowsById = repo.latestWindowsOnce().associateBy { it.id }
+        val statesById = repo.windowStatesOnce().associateBy { it.window.id }
         val dao = repo.reminderDao
 
         val desired = rules.flatMap { rule ->
-            val window = windowsById[rule.windowId] ?: return@flatMap emptyList()
-            ReminderPolicy.desiredTriggers(rule, window, now, zone)
+            val state = statesById[rule.windowId] ?: return@flatMap emptyList()
+            ReminderPolicy.desiredTriggers(rule, state.window, state.cadence, now, zone)
         }.associateBy { it.logicalId }
 
         val active = dao.activeScheduled()
@@ -82,7 +87,7 @@ class Reconciler(
             }
         }
 
-        if (scheduled > 0 || cancelled > 0 || reason != "app_launch") {
+        if (scheduled > 0 || cancelled > 0 || reason !in QUIET_REASONS) {
             repo.logEvent(
                 null, null, "reconciled",
                 "Schedules repaired ($reason): $scheduled created, $cancelled cancelled, ${desired.size} active.",
