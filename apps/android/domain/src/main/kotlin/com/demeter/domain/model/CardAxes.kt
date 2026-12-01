@@ -85,7 +85,7 @@ object DashboardPolicy {
     /** [zone] only matters for a date-only reset: it has passed once that local day is over. */
     fun usageAxis(window: UsageWindow, now: Instant, zone: ZoneId = ZoneId.systemDefault()): UsageAxis {
         val resetAt = window.resetAt
-        if (window.resetCertainBy(zone)?.isBefore(now) == true) return UsageAxis.RESET_PASSED
+        if (window.resetHasPassed(now, zone)) return UsageAxis.RESET_PASSED
         return when (val cap = window.capacity) {
             is CapacityState.Exhausted -> UsageAxis.EXHAUSTED
             is CapacityState.UnknownLimit -> UsageAxis.UNKNOWN
@@ -113,11 +113,13 @@ object DashboardPolicy {
      * Capacity-at-risk score: remaining capacity that is about to be lost at reset.
      * Used only for the "Suggested next" summary line — card order itself stays stable.
      */
-    fun capacityAtRisk(window: UsageWindow, now: Instant): Double {
+    fun capacityAtRisk(window: UsageWindow, now: Instant, zone: ZoneId = ZoneId.systemDefault()): Double {
         val cap = window.capacity as? CapacityState.Known ?: return 0.0
         val resetAt = window.resetAt ?: return 0.0
-        if (resetAt.isBefore(now) || cap.remainingPercent <= 0) return 0.0
-        val hoursLeft = Duration.between(now, resetAt).toMinutes() / 60.0
+        // A date-only reset may come at any moment of its day: until that day is over (as
+        // usageAxis judges it) what is left is still at risk, and most urgently so.
+        if (window.resetHasPassed(now, zone) || cap.remainingPercent <= 0) return 0.0
+        val hoursLeft = Duration.between(now, resetAt).toMinutes().coerceAtLeast(0) / 60.0
         val urgency = when {
             hoursLeft <= 6 -> 1.0
             hoursLeft <= 24 -> 0.6
@@ -127,10 +129,17 @@ object DashboardPolicy {
         return cap.remainingPercent * urgency
     }
 
-    /** The single most actionable window across accounts, if any stands out. */
-    fun suggestedNext(windows: List<UsageWindow>, now: Instant): UsageWindow? =
+    /**
+     * The single most actionable window across accounts, if any stands out. A stale reading
+     * never outranks a fresher one: its figure may no longer hold.
+     */
+    fun suggestedNext(windows: List<UsageWindow>, now: Instant, zone: ZoneId = ZoneId.systemDefault()): UsageWindow? =
         windows
-            .filter { capacityAtRisk(it, now) > 0.0 }
-            .maxByOrNull { capacityAtRisk(it, now) }
-            ?.takeIf { capacityAtRisk(it, now) >= MEANINGFUL_REMAINING_PERCENT * 0.3 }
+            .filter { capacityAtRisk(it, now, zone) >= MEANINGFUL_REMAINING_PERCENT * 0.3 }
+            .maxWithOrNull(
+                compareBy<UsageWindow> {
+                    FreshnessPolicy.evidenceAxis(it.observedAt, it.effectiveDuration, now) != EvidenceAxis.STALE
+                }
+                    .thenBy { capacityAtRisk(it, now, zone) },
+            )
 }
