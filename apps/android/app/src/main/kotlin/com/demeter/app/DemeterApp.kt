@@ -7,6 +7,7 @@ import com.demeter.app.platform.AlarmScheduler
 import com.demeter.app.platform.NotificationHelper
 import com.demeter.app.platform.Reconciler
 import com.demeter.app.platform.capture.CaptureJobs
+import com.demeter.app.platform.capture.CaptureSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -14,7 +15,8 @@ import kotlinx.coroutines.launch
 
 class AppContainer(app: Application) {
     val db: DemeterDb = DemeterDb.build(app)
-    val repository: DemeterRepository = DemeterRepository(db)
+    private val settings = CaptureSettings(app)
+    val repository: DemeterRepository = DemeterRepository(db, autoReminders = { settings.autoReminders })
     val alarmScheduler: AlarmScheduler = AlarmScheduler(app)
     val reconciler: Reconciler = Reconciler(repository, alarmScheduler)
 }

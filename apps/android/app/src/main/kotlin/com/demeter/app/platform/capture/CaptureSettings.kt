@@ -31,6 +31,11 @@ class CaptureSettings(context: Context) {
         get() = prefs.getBoolean(KEY_AUTO_APPLY, true)
         set(value) = prefs.edit().putBoolean(KEY_AUTO_APPLY, value).apply()
 
+    /** When true, each new weekly or monthly window gets reminders without any setup. */
+    var autoReminders: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_REMINDERS, true)
+        set(value) = prefs.edit().putBoolean(KEY_AUTO_REMINDERS, value).apply()
+
     /** Bridge windows the last snapshot reported but Demeter couldn't link on its own (JSON). */
     var bridgeUnlinkedJson: String?
         get() = prefs.getString(KEY_BRIDGE_UNLINKED, null)
@@ -51,6 +56,7 @@ class CaptureSettings(context: Context) {
         prefs.edit()
             .remove(KEY_SCREENSHOT_TREE).remove(KEY_SCREENSHOT_SINCE).remove(KEY_BRIDGE_TREE)
             .remove(KEY_AUTO_APPLY).remove(KEY_LAST_PASS).remove(KEY_LAST_SUMMARY).remove(KEY_BRIDGE_UNLINKED)
+            .remove(KEY_AUTO_REMINDERS)
             .apply()
     }
 
@@ -62,5 +68,6 @@ class CaptureSettings(context: Context) {
         const val KEY_LAST_PASS = "capture_last_pass"
         const val KEY_LAST_SUMMARY = "capture_last_summary"
         const val KEY_BRIDGE_UNLINKED = "capture_bridge_unlinked"
+        const val KEY_AUTO_REMINDERS = "auto_reminders"
     }
 }

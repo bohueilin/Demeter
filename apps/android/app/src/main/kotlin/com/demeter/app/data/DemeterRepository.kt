@@ -13,6 +13,7 @@ import com.demeter.domain.model.UsageWindow
 import com.demeter.domain.model.WindowKind
 import com.demeter.domain.model.WindowState
 import com.demeter.domain.reminder.EvidencePolicy
+import com.demeter.domain.reminder.ReminderDefaults
 import com.demeter.domain.reminder.ReminderRule
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -24,7 +25,14 @@ import java.util.UUID
 
 const val MAX_ACCOUNTS_PER_PROVIDER = 3
 
-class DemeterRepository(private val db: DemeterDb) {
+/**
+ * @param autoReminders read each time a window is first recorded: when true, a new weekly or
+ *   monthly window gets [ReminderDefaults] without the user setting anything up.
+ */
+class DemeterRepository(
+    private val db: DemeterDb,
+    private val autoReminders: () -> Boolean = { false },
+) {
 
     // ---- mapping ----
 
@@ -212,6 +220,7 @@ class DemeterRepository(private val db: DemeterDb) {
         if (!quiet) {
             logEvent(accountId, id, "evidence_recorded", "Usage updated from ${source.displayLabel.lowercase()}.")
         }
+        if (windowId == null) addDefaultReminder(accountId, id, kind, label)
         // A fixed weekly reset that moved is worth saying out loud: projections now follow
         // the new anchor, and the user should know why their countdown changed.
         val prevReset = previous?.window?.resetAt
@@ -386,6 +395,22 @@ class DemeterRepository(private val db: DemeterDb) {
             ),
         )
         logEvent(rule.accountId, rule.windowId, "rule_saved", if (rule.enabled) "Reminder rule saved." else "Reminder rule saved (off).")
+    }
+
+    /**
+     * A brand-new weekly or monthly window gets a day's notice and an at-reset note, so
+     * tracking an allowance is enough to be reminded about it. Never touches a window that
+     * already has a rule — the user's own choices always win.
+     */
+    private suspend fun addDefaultReminder(accountId: String, windowId: String, kind: WindowKind, label: String) {
+        if (!autoReminders()) return
+        if (db.reminderDao().ruleForWindow(windowId) != null) return
+        val rule = ReminderDefaults.ruleFor(UUID.randomUUID().toString(), accountId, windowId, kind) ?: return
+        saveRule(rule)
+        logEvent(
+            accountId, windowId, "auto_reminder",
+            "Reminders set for $label: ${TimeFormat.leadsDescription(rule.leadMinutes)}. Change them any time.",
+        )
     }
 
     // ---- scheduled reminders + audit ----

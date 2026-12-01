@@ -127,6 +127,30 @@ fun SettingsScreen(viewModel: DemeterViewModel, onBack: () -> Unit, onOpenCaptur
                     )
                 }) { Text("Fix in Settings") }
             }
+            Spacer(Modifier.height(16.dp))
+            // Reading captureVersion re-composes this row when the (unobservable) pref changes.
+            val autoReminders = viewModel.captureVersion.intValue.let { viewModel.capture.autoReminders }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .toggleable(
+                        value = autoReminders,
+                        role = Role.Switch,
+                        onValueChange = { viewModel.setAutoReminders(it) },
+                    ),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Set reminders automatically", style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        "New weekly and monthly windows get a reminder 1 day before they reset and a note when " +
+                            "they're back. Session windows are left alone. Change any of them from the bell.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                androidx.compose.material3.Switch(checked = autoReminders, onCheckedChange = null)
+            }
 
             Spacer(Modifier.height(20.dp))
             HorizontalDivider()

@@ -89,15 +89,21 @@ object UsageWidget {
 
     private fun describe(account: MonitoredAccount, w: UsageWindow?, now: Instant, zone: ZoneId): Pair<String, String> {
         if (w == null) return "—" to "${account.provider.displayLabel} · no usage recorded yet"
-        val value = when (val cap = w.capacity) {
-            is CapacityState.Known -> "${cap.remainingPercent}% left"
-            is CapacityState.Exhausted -> "Used up"
-            is CapacityState.UnknownLimit -> if (w.projection != null) "New cycle" else "—"
-        }
         val reset = w.resetAt
+        val resetPassed = reset != null && !reset.isAfter(now)
+        val cap = w.capacity
+        val value = when {
+            // Once the reset has passed, the old figure describes the previous cycle — showing
+            // it would overstate what was used, so the value says what is actually known.
+            resetPassed -> "Reset"
+            cap is CapacityState.Known -> "${cap.remainingPercent}% left"
+            cap is CapacityState.Exhausted -> "Used up"
+            w.projection != null -> "New cycle"
+            else -> "—"
+        }
         val resetPart = when {
             reset == null -> "No reset time"
-            !reset.isAfter(now) -> "Reset passed · check usage"
+            resetPassed -> "Reset passed · check usage"
             Duration.between(now, reset) < Duration.ofDays(6) -> "Resets ${DAY_TIME.format(reset.atZone(zone))}"
             else -> "Resets ${DATE.format(reset.atZone(zone))}"
         }

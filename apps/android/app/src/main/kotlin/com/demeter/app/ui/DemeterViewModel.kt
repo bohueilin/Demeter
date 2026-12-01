@@ -447,6 +447,12 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
         captureChanged()
     }
 
+    /** Only affects windows tracked from now on; existing rules are never touched. */
+    fun setAutoReminders(enabled: Boolean) {
+        capture.autoReminders = enabled
+        captureChanged()
+    }
+
     /** Runs a capture pass now and reports what it did in one plain sentence. */
     fun runCaptureNow(onDone: (String) -> Unit) {
         val app = getApplication<DemeterApp>()
