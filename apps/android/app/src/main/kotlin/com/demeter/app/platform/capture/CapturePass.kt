@@ -2,8 +2,10 @@ package com.demeter.app.platform.capture
 
 import com.demeter.app.DemeterApp
 import com.demeter.app.platform.widget.UsageWidget
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.time.Instant
 
 /**
@@ -24,15 +26,27 @@ object CapturePass {
         ).joinToString(" · ").ifBlank { null }
     }
 
-    suspend fun run(app: DemeterApp, reason: String): Summary = mutex.withLock {
-        val settings = CaptureSettings(app)
-        val screenshots = ScreenshotInbox.scan(app, settings)
-        val bridge = BridgeInbox.scan(app, settings)
-        val summary = Summary(screenshots, bridge)
-        app.container.reconciler.reconcile(if (summary.changedEvidence) "inbox" else reason)
-        settings.lastPassAtEpochSec = Instant.now().epochSecond
-        summary.describe()?.let { settings.lastPassSummary = it }
-        UsageWidget.refresh(app)
-        summary
+    /**
+     * Runs [block] while no pass is in flight. A pass works from rows it read at its start, so
+     * anything that removes or replaces what a pass writes (Delete all data, unpairing) goes
+     * through here — otherwise the pass would write it straight back. Not reentrant: [block]
+     * must never call [run].
+     */
+    suspend fun <T> exclusive(block: suspend () -> T): T = mutex.withLock { block() }
+
+    // Off the main thread whoever calls it: a pass lists the Screenshots folder, decodes
+    // images and verifies signatures, none of which may freeze the UI.
+    suspend fun run(app: DemeterApp, reason: String): Summary = withContext(Dispatchers.IO) {
+        exclusive {
+            val settings = CaptureSettings(app)
+            val screenshots = ScreenshotInbox.scan(app, settings)
+            val bridge = BridgeInbox.scan(app, settings)
+            val summary = Summary(screenshots, bridge)
+            app.container.reconciler.reconcile(if (summary.changedEvidence) "inbox" else reason)
+            settings.lastPassAtEpochSec = Instant.now().epochSecond
+            summary.describe()?.let { settings.lastPassSummary = it }
+            UsageWidget.refresh(app)
+            summary
+        }
     }
 }

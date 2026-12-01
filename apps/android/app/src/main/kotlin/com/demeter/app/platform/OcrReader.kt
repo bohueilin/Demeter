@@ -9,7 +9,9 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -61,7 +63,9 @@ object OcrReader {
             }
 
     private suspend fun recognize(context: Context, uri: Uri): Text {
-        val bitmap = loadSoftwareBitmap(context, uri)
+        // Decoding a full-size screenshot takes long enough to freeze the UI, so it never
+        // runs on the caller's thread, whichever thread that is.
+        val bitmap = withContext(Dispatchers.Default) { loadSoftwareBitmap(context, uri) }
             ?: throw IllegalStateException("Could not decode image at $uri")
         return suspendCancellableCoroutine { cont ->
             recognizer.process(InputImage.fromBitmap(bitmap, 0))

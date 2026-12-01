@@ -2,6 +2,7 @@
 
 package com.demeter.app.ui.screens
 
+import android.Manifest
 import android.app.StatusBarManager
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
@@ -52,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -59,6 +61,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.demeter.app.R
+import com.demeter.app.data.RecentImportRow
+import com.demeter.app.platform.NotificationHelper
 import com.demeter.app.platform.TimeFormat
 import com.demeter.app.platform.capture.FolderGrants
 import com.demeter.app.platform.capture.ScreenshotInbox
@@ -85,14 +89,24 @@ fun CaptureScreen(viewModel: DemeterViewModel, onBack: () -> Unit, onOpenReview:
     val importedThisWeek by viewModel.repo.inboxImportedSince(ScreenshotInbox.SOURCE, sinceWeek)
         .collectAsStateWithLifecycle(initialValue = 0)
     val pending by viewModel.repo.pendingImports().collectAsStateWithLifecycle(initialValue = emptyList())
+    val recent by remember(sinceWeek) { viewModel.recentAutomaticUpdates(sinceWeek) }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
     var showDisclosure by remember { mutableStateOf(false) }
     var passResult by remember { mutableStateOf<String?>(null) }
     var pickError by remember { mutableStateOf<String?>(null) }
 
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        viewModel.logPermissionResult(granted)
+    }
     val pickScreenshots = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null) {
             viewModel.enableScreenshotInbox(uri) { ok ->
                 pickError = if (ok) null else "Android didn't keep access to that folder. Please choose it again."
+                // Each automatic update announces itself with an Undo notification. Ask now,
+                // while the reason is obvious, rather than letting updates arrive silently.
+                if (ok && Build.VERSION.SDK_INT >= 33 && !NotificationHelper.canPost(context)) {
+                    notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
             }
         }
     }
@@ -169,7 +183,8 @@ fun CaptureScreen(viewModel: DemeterViewModel, onBack: () -> Unit, onOpenReview:
                     Column(Modifier.weight(1f)) {
                         Text("Apply sure matches by themselves", style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            "Each automatic update comes with an Undo. Off: every recognised screenshot waits in Review.",
+                            "Each automatic update can be undone here or from its notification. " +
+                                "Off: every recognised screenshot waits in Review.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -205,6 +220,8 @@ fun CaptureScreen(viewModel: DemeterViewModel, onBack: () -> Unit, onOpenReview:
                 Spacer(Modifier.height(6.dp))
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
+            // Shown even with the inbox off: turning it off must not take away the way back.
+            if (recent.isNotEmpty()) RecentUpdates(recent, now, onUndo = viewModel::undoAutomaticUpdate)
 
             // ---- Mac bridge ----
             SectionTitle("Your Mac")
@@ -280,6 +297,42 @@ internal fun StatusLine(ok: Boolean, text: String, warning: Boolean = false) {
         )
         Spacer(Modifier.width(8.dp))
         Text(text, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+/**
+ * The last week's automatic updates, each with its own Undo. The notification's Undo goes away
+ * when it is dismissed, and is never posted when notifications are off; this list stays.
+ */
+@Composable
+private fun RecentUpdates(rows: List<RecentImportRow>, now: Instant, onUndo: (String) -> Unit) {
+    Spacer(Modifier.height(16.dp))
+    Text(
+        "Recent automatic updates",
+        style = MaterialTheme.typography.labelLarge,
+        modifier = Modifier.semantics { heading() },
+    )
+    rows.forEach { row ->
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(row.nickname, style = MaterialTheme.typography.bodyMedium)
+                // Worded as what that update recorded, so an old figure never reads as current.
+                Text(
+                    "Updated ${TimeFormat.agoPhrase(Instant.ofEpochSecond(row.createdAtEpochSec), now)}: ${row.summary}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            TextButton(
+                onClick = { onUndo(row.importId) },
+                modifier = Modifier.semantics { contentDescription = "Undo this update to ${row.nickname}" },
+            ) { Text("Undo") }
+        }
     }
 }
 

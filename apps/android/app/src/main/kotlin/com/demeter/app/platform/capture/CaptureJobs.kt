@@ -12,7 +12,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
@@ -31,6 +33,20 @@ object CaptureJobs {
     const val JOB_MAINTENANCE = 4101
     const val JOB_NEW_MEDIA = 4102
 
+    internal enum class NewMediaStep { ARM, LEAVE, CANCEL }
+
+    /**
+     * What to do with the new-image trigger. [scheduled] counts a trigger job that is running
+     * right now: scheduling an id that is running stops it, and a new screenshot is exactly
+     * what starts Demeter's process, so the cold start must leave that job alone. With the
+     * inbox off nothing re-arms it, not even a pass that was mid-run when it was turned off.
+     */
+    internal fun newMediaStep(inboxOn: Boolean, scheduled: Boolean): NewMediaStep = when {
+        !inboxOn -> NewMediaStep.CANCEL
+        scheduled -> NewMediaStep.LEAVE
+        else -> NewMediaStep.ARM
+    }
+
     fun schedule(context: Context) {
         val scheduler = context.getSystemService(JobScheduler::class.java) ?: return
         val settings = CaptureSettings(context)
@@ -44,11 +60,22 @@ object CaptureJobs {
                     .build(),
             )
         }
-        if (settings.screenshotTree != null) armNewMedia(context) else scheduler.cancel(JOB_NEW_MEDIA)
+        val inboxOn = settings.screenshotTree != null
+        when (newMediaStep(inboxOn, scheduled = scheduler.getPendingJob(JOB_NEW_MEDIA) != null)) {
+            NewMediaStep.ARM -> armNewMedia(context)
+            NewMediaStep.CANCEL -> scheduler.cancel(JOB_NEW_MEDIA)
+            NewMediaStep.LEAVE -> Unit
+        }
     }
 
+    /** (Re-)arms the new-image trigger; called by the job itself once its own run is over. */
     fun armNewMedia(context: Context) {
         val scheduler = context.getSystemService(JobScheduler::class.java) ?: return
+        val inboxOn = CaptureSettings(context).screenshotTree != null
+        if (newMediaStep(inboxOn, scheduled = false) == NewMediaStep.CANCEL) {
+            scheduler.cancel(JOB_NEW_MEDIA)
+            return
+        }
         runCatching {
             scheduler.schedule(
                 JobInfo.Builder(JOB_NEW_MEDIA, ComponentName(context, CaptureJobService::class.java))
@@ -70,12 +97,16 @@ object CaptureJobs {
 class CaptureJobService : JobService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var running: Job? = null
+
+    // Both jobs run on this one service instance, so each pass is tracked by its job id:
+    // stopping one job must never cancel the other's pass. A finished pass left in the map is
+    // harmless — cancelling a completed Job does nothing — and the next start replaces it.
+    private val running = ConcurrentHashMap<Int, Job>()
 
     override fun onStartJob(params: JobParameters): Boolean {
         val app = applicationContext as DemeterApp
         val reason = if (params.jobId == CaptureJobs.JOB_NEW_MEDIA) "new_image" else "maintenance"
-        running = scope.launch {
+        running[params.jobId] = scope.launch {
             try {
                 CapturePass.run(app, reason)
             } finally {
@@ -87,8 +118,14 @@ class CaptureJobService : JobService() {
     }
 
     override fun onStopJob(params: JobParameters): Boolean {
-        running?.cancel()
+        running.remove(params.jobId)?.cancel()
         if (params.jobId == CaptureJobs.JOB_NEW_MEDIA) CaptureJobs.armNewMedia(applicationContext)
         return true
+    }
+
+    override fun onDestroy() {
+        // Unbound for good: no pass may keep running for a job the system considers over.
+        scope.cancel()
+        super.onDestroy()
     }
 }
