@@ -222,6 +222,25 @@ class CadencePolicyTest {
     }
 
     @Test
+    fun `one bad reading between two on-schedule readings is a single miss`() {
+        // A misread later corrected (or an undone import) leaves the outlier mid-history.
+        assertEquals(
+            documentedWeekly,
+            cadence(Provider.ANTHROPIC, history = resets(days(0), days(7), days(7).plus(hours(2)), days(7))),
+        )
+        // The next real reading lands on schedule after the outlier.
+        assertEquals(
+            documentedWeekly,
+            cadence(Provider.ANTHROPIC, history = resets(days(0), days(7), days(7).plus(hours(2)), days(14))),
+        )
+        // Two bad readings in a row are still two misses.
+        assertEquals(
+            ResetCadence.UNKNOWN,
+            cadence(Provider.ANTHROPIC, history = resets(days(0), days(7), days(7).plus(hours(2)), days(7).plus(hours(5)), days(14))),
+        )
+    }
+
+    @Test
     fun `projection resumes once the new anchor repeats`() {
         assertEquals(
             documentedWeekly,

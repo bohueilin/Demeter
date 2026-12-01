@@ -206,6 +206,58 @@ class ReminderPolicyTest {
     }
 
     @Test
+    fun `an at-reset notice held by quiet hours stays desired after its reset passes`() {
+        // Reset 05:00 EDT; quiet hours 22:00-07:00; reconciling at 06:00 EDT must not cancel the 07:00 notice.
+        val reset = Instant.parse("2026-07-13T09:00:00Z")
+        val sixAm = Instant.parse("2026-07-13T10:00:00Z")
+        val r = rule(leads = listOf(60, AT_RESET_LEAD_MINUTES), quietStart = 22 * 60, quietEnd = 7 * 60)
+        val held = "demeter:acct1:win1:${reset.epochSecond}:0"
+
+        val recorded = ReminderPolicy.desiredTriggers(r, window(resetAt = reset), ResetCadence.UNKNOWN, sixAm, zone)
+        assertEquals(listOf(held), recorded.map { it.logicalId })
+        assertEquals(Instant.parse("2026-07-13T11:00:00Z"), recorded[0].triggerAt)
+        assertEquals(reset, recorded[0].shiftedFrom)
+        assertEquals(reset, recorded[0].resetAt)
+
+        // A projectable cadence keeps the held notice alongside next week's schedule.
+        val w = weekly(resetAt = reset, observedAt = reset.minus(Duration.ofDays(2)))
+        val next = reset.plus(week)
+        val projected = ReminderPolicy.desiredTriggers(r, w, claudeWeekly, sixAm, zone)
+        assertEquals(
+            listOf(held, "demeter:acct1:win1:${next.epochSecond}:60", "demeter:acct1:win1:${next.epochSecond}:0"),
+            projected.map { it.logicalId },
+        )
+        assertEquals(Instant.parse("2026-07-13T11:00:00Z"), projected[0].triggerAt)
+
+        // The same reset projected from last week's reading is held the same way.
+        val lastWeek = weekly(resetAt = reset.minus(week), observedAt = reset.minus(Duration.ofDays(9)))
+        assertEquals(held, ReminderPolicy.desiredTriggers(r, lastWeek, claudeWeekly, sixAm, zone)[0].logicalId)
+    }
+
+    @Test
+    fun `a passed reset plans nothing unless quiet hours still hold its at-reset notice`() {
+        val reset = Instant.parse("2026-07-13T09:00:00Z") // 05:00 EDT
+        val sixAm = Instant.parse("2026-07-13T10:00:00Z")
+        // No quiet hours: the notice was due at the reset, so a later reconcile must not fire it late.
+        assertTrue(
+            ReminderPolicy.desiredTriggers(rule(leads = listOf(AT_RESET_LEAD_MINUTES)), window(resetAt = reset), ResetCadence.UNKNOWN, sixAm, zone)
+                .isEmpty(),
+        )
+        // Warnings for a passed reset are never planned, even in quiet hours.
+        assertTrue(
+            ReminderPolicy.desiredTriggers(rule(leads = listOf(60), quietStart = 22 * 60, quietEnd = 7 * 60), window(resetAt = reset), ResetCadence.UNKNOWN, sixAm, zone)
+                .isEmpty(),
+        )
+        // Once the quiet end passes, the held notice is no longer desired.
+        val r = rule(leads = listOf(AT_RESET_LEAD_MINUTES), quietStart = 22 * 60, quietEnd = 7 * 60)
+        assertTrue(ReminderPolicy.desiredTriggers(r, window(resetAt = reset), ResetCadence.UNKNOWN, Instant.parse("2026-07-13T11:00:01Z"), zone).isEmpty())
+        // Quiet hours that would hold it past twelve hours drop it after the reset, too.
+        val long = rule(leads = listOf(AT_RESET_LEAD_MINUTES), quietStart = 19 * 60, quietEnd = 8 * 60)
+        val evening = Instant.parse("2026-07-12T23:00:00Z") // 19:00 EDT; quiet ends 13 hours later
+        assertTrue(ReminderPolicy.desiredTriggers(long, window(resetAt = evening), ResetCadence.UNKNOWN, evening.plus(Duration.ofHours(1)), zone).isEmpty())
+    }
+
+    @Test
     fun `an at-reset notice that quiet hours would hold past twelve hours is not planned`() {
         val r = rule(leads = listOf(AT_RESET_LEAD_MINUTES), quietStart = 19 * 60, quietEnd = 8 * 60)
         // Reset 19:00 EDT; quiet ends 08:00 the next day, 13 hours later — delivery would call it too late.

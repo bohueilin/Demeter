@@ -35,7 +35,8 @@ object ReminderPolicy {
      * The full set of triggers that should exist right now for one rule + window.
      * Deterministic: same inputs, same logical IDs. A moved reset time mints new
      * logical IDs, which naturally orphans (cancels) the old schedule. Plans against the
-     * current cycle, so a projected reset renews the rule every cycle.
+     * current cycle, so a projected reset renews the rule every cycle. An at-reset notice
+     * that quiet hours hold past its reset stays desired until it fires.
      */
     fun desiredTriggers(
         rule: ReminderRule,
@@ -45,12 +46,24 @@ object ReminderPolicy {
         zone: ZoneId,
     ): List<PlannedTrigger> {
         if (!rule.enabled) return emptyList()
-        val resetAt = CyclePolicy.current(window, cadence, now).resetAt ?: return emptyList()
-        if (!resetAt.isAfter(now)) return emptyList()
+        val upcoming = CyclePolicy.current(window, cadence, now).resetAt?.takeIf { it.isAfter(now) }
+        val justPassed = CyclePolicy.current(window, cadence, now.minus(AT_RESET_NOTICE_LIMIT)).resetAt
+            ?.takeIf { !it.isAfter(now) && AT_RESET_LEAD_MINUTES in rule.leadMinutes }
+        return justPassed?.let { plan(rule, it, listOf(AT_RESET_LEAD_MINUTES), now, zone) }.orEmpty() +
+            upcoming?.let { plan(rule, it, rule.leadMinutes, now, zone) }.orEmpty()
+    }
 
-        return rule.leadMinutes.mapNotNull { lead ->
+    private fun plan(
+        rule: ReminderRule,
+        resetAt: Instant,
+        leads: List<Int>,
+        now: Instant,
+        zone: ZoneId,
+    ): List<PlannedTrigger> =
+        leads.mapNotNull { lead ->
             val nominal = resetAt.minus(Duration.ofMinutes(lead.toLong()))
-            if (!nominal.isAfter(now)) return@mapNotNull null
+            // A passed at-reset time survives only if quiet hours moved it after now (checked below).
+            if (lead != AT_RESET_LEAD_MINUTES && !nominal.isAfter(now)) return@mapNotNull null
             val (effective, shifted) = applyQuietHours(nominal, resetAt, lead, rule, zone)
             if (!effective.isAfter(now)) return@mapNotNull null
             // Long quiet hours can hold an at-reset notice past the point delivery would drop it.
@@ -68,7 +81,6 @@ object ReminderPolicy {
                 shiftedFrom = if (shifted) nominal else null,
             )
         }
-    }
 
     /**
      * Quiet-hours shift: a trigger inside the quiet window moves to the quiet end,

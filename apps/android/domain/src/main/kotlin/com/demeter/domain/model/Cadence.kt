@@ -68,12 +68,16 @@ object CadencePolicy {
         val distinct = observedResets.filterIndexed { i, reset ->
             i == observedResets.lastIndex || Duration.between(reset, observedResets[i + 1]).abs() > RESET_TOLERANCE
         }
-        // For each of the last two gaps between distinct resets: is it one or more whole weeks?
-        val lastTwoGapsWeekly = distinct.zipWithNext { a, b ->
+        fun wholeWeeksApart(a: Instant, b: Instant, minWeeks: Long): Boolean {
             val gap = Duration.between(a, b)
             val weeks = Math.round(gap.toMillis().toDouble() / WEEK.toMillis())
-            weeks >= 1 && gap.minus(WEEK.multipliedBy(weeks)).abs() <= RESET_TOLERANCE
-        }.takeLast(2)
+            return weeks >= minWeeks && gap.minus(WEEK.multipliedBy(weeks)).abs() <= RESET_TOLERANCE
+        }
+        // For each of the last two gaps between distinct resets: is it one or more whole weeks?
+        val lastTwoGapsWeekly = distinct.zipWithNext { a, b -> wholeWeeksApart(a, b, 1) }.takeLast(2)
+        // One bad reading between two on-schedule ones (a misread later fixed, an undone import)
+        // misses twice, going in and coming out, but it is one miss.
+        val oneOutlier = distinct.size >= 3 && wholeWeeksApart(distinct[distinct.size - 3], distinct.last(), 0)
 
         return when (provider) {
             // "Weekly limits reset at a fixed time each week that is assigned to your account."
@@ -82,7 +86,7 @@ object CadencePolicy {
             // The 5-hour session starts at the first message.
             Provider.ANTHROPIC -> when (window.kind) {
                 WindowKind.WEEKLY ->
-                    if (lastTwoGapsWeekly == listOf(false, false)) {
+                    if (lastTwoGapsWeekly == listOf(false, false) && !oneOutlier) {
                         ResetCadence.UNKNOWN
                     } else {
                         ResetCadence(CadenceKind.FIXED_ANCHOR, WEEK, CadenceBasis.VENDOR_DOCUMENTED)
