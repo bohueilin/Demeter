@@ -177,11 +177,14 @@ class UsageWidgetTest {
 
     @Test
     fun theWidgetRedrawsWhenTheNextFigureStopsBeingCurrent() {
-        val exact = window("a", resetAt = Instant.parse("2026-10-29T18:00:00Z")) // Thu 11:00 AM PDT
+        // Read yesterday, so each age is already a date and only the resets matter here.
+        val yesterday = now.minus(Duration.ofDays(1))
+        val exact = window("a", resetAt = Instant.parse("2026-10-29T18:00:00Z"), observedAt = yesterday) // Thu 11:00 AM PDT
         // A date-only Wed Oct 28 reset is only surely over when that day ends.
-        val dateOnly = window("b", resetAt = Instant.parse("2026-10-28T07:00:00Z")).copy(resetTimeShown = false)
-        val passed = window("c", resetAt = now.minus(Duration.ofHours(1)))
-        val noReset = window("d", resetAt = null)
+        val dateOnly = window("b", resetAt = Instant.parse("2026-10-28T07:00:00Z"), observedAt = yesterday)
+            .copy(resetTimeShown = false)
+        val passed = window("c", resetAt = now.minus(Duration.ofHours(1)), observedAt = yesterday)
+        val noReset = window("d", resetAt = null, observedAt = yesterday)
         assertEquals(
             Instant.parse("2026-10-29T07:00:00Z"), // Thu Oct 29, 00:00 PDT
             UsageWidget.nextRedraw(listOf(exact, dateOnly, passed, noReset, null), now, la),
@@ -189,5 +192,20 @@ class UsageWidgetTest {
         assertEquals(exact.resetAt, UsageWidget.nextRedraw(listOf(exact, passed), now, la))
         // Nothing ahead to wait for: no alarm.
         assertEquals(null, UsageWidget.nextRedraw(listOf(passed, noReset), now, la))
+    }
+
+    @Test
+    fun anAgeGivenAsATimeOfDayBecomesADateAtMidnight() {
+        // "as of 11:00 AM" is true only today: after midnight it would date yesterday's figure
+        // as today's, so the widget redraws then even with no reset due.
+        val readToday = window("a") // read at 11:00 AM today, resets in 3 days
+        assertEquals("as of 11:00 AM", UsageWidget.describe(account("a"), readToday, now, la).age)
+        assertEquals(
+            Instant.parse("2026-10-28T07:00:00Z"), // Wed Oct 28, 00:00 PDT
+            UsageWidget.nextRedraw(listOf(readToday), now, la),
+        )
+        // A projected cycle's age is "projected", which midnight doesn't change.
+        val projected = readToday.copy(projection = Projection(now.minus(Duration.ofDays(1)), 1, CadenceBasis.VENDOR_DOCUMENTED))
+        assertEquals(readToday.resetAt, UsageWidget.nextRedraw(listOf(projected), now, la))
     }
 }

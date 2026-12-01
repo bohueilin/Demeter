@@ -127,12 +127,22 @@ object UsageWidget {
     }
 
     /**
-     * When a figure on the widget next stops being current: the earliest reset still ahead
-     * (for a date-only reset, the end of its day). Every account counts, since a reset also
-     * changes which accounts come first.
+     * When something on the widget next stops being true: the earliest reset still ahead (for
+     * a date-only reset, the end of its day), or midnight when an age is a time of day, since
+     * "as of 9:14 AM" would then date yesterday's figure as today's. Every account counts, since
+     * a reset also changes which accounts come first.
      */
-    internal fun nextRedraw(headlines: Collection<UsageWindow?>, now: Instant, zone: ZoneId): Instant? =
-        headlines.mapNotNull { it?.resetCertainBy(zone) }.filter { it.isAfter(now) }.minOrNull()
+    internal fun nextRedraw(headlines: Collection<UsageWindow?>, now: Instant, zone: ZoneId): Instant? {
+        val midnight = now.atZone(zone).toLocalDate().plusDays(1).atStartOfDay(zone).toInstant()
+            .takeIf { headlines.any { it != null && agedByTimeOfDay(it, now, zone) } }
+        return (headlines.mapNotNull { it?.resetCertainBy(zone) } + listOfNotNull(midnight))
+            .filter { it.isAfter(now) }
+            .minOrNull()
+    }
+
+    /** Evidence read today is dated by its time alone ("as of 9:14 AM"), which holds only until midnight. */
+    private fun agedByTimeOfDay(w: UsageWindow, now: Instant, zone: ZoneId): Boolean =
+        w.projection == null && w.observedAt.atZone(zone).toLocalDate() == now.atZone(zone).toLocalDate()
 
     /**
      * Redraws the widget at [at] whether or not a reminder fires then: a window with no rule,
@@ -225,7 +235,8 @@ object UsageWidget {
     /**
      * A one-line row's figure and age, in one text so neither can be clipped apart: the age
      * first and the figure kept in one piece (no-break spaces), so a line too narrow for
-     * both drops the whole figure and never shows it without its age.
+     * both drops the whole figure and never shows it without its age. The nickname beside it
+     * is sized first (widget_usage_row_compact.xml), so the figure never shows without its account.
      */
     internal fun compactText(row: RowText): String =
         if (row.age.isEmpty()) row.value else "${row.age} · ${row.value.replace(' ', '\u00A0')}"
@@ -261,12 +272,11 @@ object UsageWidget {
                 }
             }
         }
-        val age = if (w.projection != null) {
-            "projected"
-        } else {
-            val observed = w.observedAt.atZone(zone)
-            val sameDay = observed.toLocalDate() == now.atZone(zone).toLocalDate()
-            "as of " + if (sameDay) TIME.format(observed) else DATE.format(observed)
+        val observed = w.observedAt.atZone(zone)
+        val age = when {
+            w.projection != null -> "projected"
+            agedByTimeOfDay(w, now, zone) -> "as of " + TIME.format(observed)
+            else -> "as of " + DATE.format(observed)
         }
         return RowText(value, resetPart, age)
     }
