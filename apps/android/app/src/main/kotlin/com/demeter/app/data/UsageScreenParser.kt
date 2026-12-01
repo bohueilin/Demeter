@@ -329,21 +329,30 @@ object UsageScreenParser {
             null
         }
 
+    /**
+     * The one rule for "resets in …", shared with pasted text. Whole days alone ("in 2 days")
+     * name a day, not a time: that day's local midnight, time not shown — never now + 48h with a
+     * clock time nobody gave. Anything with hours or minutes is an exact moment.
+     */
+    fun relativeReset(days: Long, hours: Long?, minutes: Long?, now: Instant, zone: ZoneId): Pair<Instant, Boolean>? {
+        if (days > 0 && hours == null && minutes == null) {
+            return now.atZone(zone).toLocalDate().plusDays(days).atStartOfDay(zone).toInstant() to false
+        }
+        val dur = Duration.ofDays(days).plusHours(hours ?: 0).plusMinutes(minutes ?: 0)
+        return if (dur.isZero) null else now.plus(dur) to true
+    }
+
     private fun readReset(text: String, now: Instant, zone: ZoneId): Reset? {
         // Relative: "Resets in 58 min", "in 3 hours 40 minutes".
         if (text.contains("in ", ignoreCase = true)) {
             RESET_REL.find(text)?.let { m ->
-                val d = m.groupValues[1].toLongOrNull() ?: 0
-                val h = m.groupValues[2].toLongOrNull() ?: 0
-                val mi = m.groupValues[3].toLongOrNull() ?: 0
-                val dur = Duration.ofDays(d).plusHours(h).plusMinutes(mi)
-                // "in 2 days" alone names a day, not a time: stored like a bare date, as that
-                // day's local midnight, never as now + 48h with a clock time the screen never gave.
-                val wholeDays = d > 0 && m.groupValues[2].isEmpty() && m.groupValues[3].isEmpty()
-                if (wholeDays) {
-                    return Reset(now.atZone(zone).toLocalDate().plusDays(d).atStartOfDay(zone).toInstant(), timeShown = false)
-                }
-                if (!dur.isZero) return Reset(now.plus(dur), timeShown = true)
+                relativeReset(
+                    days = m.groupValues[1].toLongOrNull() ?: 0,
+                    hours = m.groupValues[2].toLongOrNull(),
+                    minutes = m.groupValues[3].toLongOrNull(),
+                    now = now,
+                    zone = zone,
+                )?.let { (at, shown) -> return Reset(at, timeShown = shown) }
             }
         }
         val time = timeOf(text)

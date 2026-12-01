@@ -94,6 +94,8 @@ fun WindowEditorScreen(
     var remaining by remember { mutableStateOf(50f) }
     var resetChoiceIdx by remember { mutableStateOf<Int?>(1) }
     var customResetOverride by remember { mutableStateOf<Instant?>(null) }
+    // "resets in 2 days" names a day, not a moment: keep that through the save.
+    var customResetTimeShown by remember { mutableStateOf(true) }
     var existingResetAt by remember { mutableStateOf<Instant?>(null) }
     var existingResetTimeShown by remember { mutableStateOf(true) }
     var pasteText by remember { mutableStateOf("") }
@@ -165,8 +167,9 @@ fun WindowEditorScreen(
             remaining = it.toFloat()
         }
         result.kind?.let { kind = it }
-        result.resetIn?.let { d ->
-            customResetOverride = Instant.now().plus(d)
+        result.resetAt?.let { at ->
+            customResetOverride = at
+            customResetTimeShown = result.resetTimeShown
             resetChoiceIdx = null
         }
         if (result.recognized.isNotEmpty()) source = src
@@ -432,7 +435,7 @@ fun WindowEditorScreen(
                     }
                     when {
                         resetChoiceIdx != null -> save(resolveReset(), true)
-                        customResetOverride != null -> save(customResetOverride, true)
+                        customResetOverride != null -> save(customResetOverride, customResetTimeShown)
                         windowId != null -> save(existingResetAt, existingResetTimeShown)
                         else -> save(null, true)
                     }

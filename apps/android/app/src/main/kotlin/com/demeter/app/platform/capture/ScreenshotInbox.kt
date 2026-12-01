@@ -90,7 +90,7 @@ object ScreenshotInbox {
     internal suspend fun ledgerEntry(db: DemeterDb, source: String, documentId: String): InboxLedgerEntity? {
         val key = ledgerKey(documentId)
         db.inboxDao().ledgerEntry(source, key)?.let { return it }
-        if (db.recentImportsDao().rekeyLedger(source, legacyLedgerKey(documentId), key) == 0) return null
+        if (db.inboxDao().rekeyLedger(source, legacyLedgerKey(documentId), key) == 0) return null
         return db.inboxDao().ledgerEntry(source, key)
     }
 

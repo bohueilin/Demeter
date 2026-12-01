@@ -17,6 +17,10 @@ object PasteParser {
         val resetIn: Duration?,
         val kind: WindowKind?,
         val recognized: List<String>,
+        /** When the pasted text says it resets; whole days alone give that day's midnight. */
+        val resetAt: Instant? = null,
+        /** False when the text gave only a day count, so no clock time is known. */
+        val resetTimeShown: Boolean = true,
     ) {
         val effectiveRemaining: Int?
             get() = remainingPercent ?: usedPercent?.let { (100 - it).coerceIn(0, 100) }
@@ -29,7 +33,7 @@ object PasteParser {
         RegexOption.IGNORE_CASE,
     )
 
-    fun parse(text: String, now: Instant = Instant.now()): ParseResult {
+    fun parse(text: String, now: Instant = Instant.now(), zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): ParseResult {
         val recognized = mutableListOf<String>()
 
         val remaining = remainingRegex.find(text)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(0, 100)
@@ -42,12 +46,23 @@ object PasteParser {
             null
         }
 
-        val resetIn = resetInRegex.find(text)?.let { m ->
+        val resetMatch = resetInRegex.find(text)
+        val resetIn = resetMatch?.let { m ->
             val days = m.groupValues[1].toLongOrNull() ?: 0
             val hours = m.groupValues[2].toLongOrNull() ?: 0
             val minutes = m.groupValues[3].toLongOrNull() ?: 0
             val d = Duration.ofDays(days).plusHours(hours).plusMinutes(minutes)
             if (d.isZero) null else d.also { recognized += "resets in ${format(it)}" }
+        }
+        // Same rule as screenshots: "in 2 days" is a day, not now + 48h.
+        val reset = resetMatch?.let { m ->
+            UsageScreenParser.relativeReset(
+                days = m.groupValues[1].toLongOrNull() ?: 0,
+                hours = m.groupValues[2].toLongOrNull(),
+                minutes = m.groupValues[3].toLongOrNull(),
+                now = now,
+                zone = zone,
+            )
         }
 
         val kind = when {
@@ -59,7 +74,7 @@ object PasteParser {
         }
         if (kind != null) recognized += kind.displayLabel.lowercase() + " window"
 
-        return ParseResult(remaining, used, resetIn, kind, recognized)
+        return ParseResult(remaining, used, resetIn, kind, recognized, reset?.first, reset?.second ?: true)
     }
 
     private fun format(d: Duration): String {

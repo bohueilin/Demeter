@@ -169,6 +169,13 @@ interface InboxDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertLedger(entry: InboxLedgerEntity)
 
+    /**
+     * Moves an inbox ledger row from its 2.0.0 key to the current one (see
+     * ScreenshotInbox.ledgerEntry). Returns the number of rows moved: 0 or 1.
+     */
+    @Query("UPDATE inbox_ledger SET documentId = :key WHERE source = :source AND documentId = :legacyKey")
+    suspend fun rekeyLedger(source: String, legacyKey: String, key: String): Int
+
     @Query("SELECT * FROM inbox_ledger WHERE source = :source AND documentId = :documentId")
     suspend fun ledgerEntry(source: String, documentId: String): InboxLedgerEntity?
 

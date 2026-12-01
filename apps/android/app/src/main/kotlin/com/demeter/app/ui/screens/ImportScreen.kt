@@ -172,7 +172,7 @@ fun ImportScreen(
                         val kind = parsed.kind ?: WindowKind.SESSION
                         val capacity = parsed.effectiveRemaining?.let { CapacityState.Known(it) }
                             ?: CapacityState.UnknownLimit()
-                        val resetAt = parsed.resetIn?.let { Instant.now().plus(it) }
+                        val resetAt = parsed.resetAt
                         viewModel.onboarded = true
                         viewModel.recordEvidence(
                             accountId = accId,
@@ -188,6 +188,7 @@ fun ImportScreen(
                             } else {
                                 null
                             },
+                            resetTimeShown = parsed.resetTimeShown,
                         ) {
                             viewModel.clearPendingImport()
                             onSaved(accId)
