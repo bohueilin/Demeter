@@ -17,6 +17,8 @@ object CapturePass {
 
     private val mutex = Mutex()
 
+    suspend fun <T> exclusive(block: suspend () -> T): T = mutex.withLock { block() }
+
     data class Summary(val screenshots: ScreenshotInbox.Result, val bridge: BridgeInbox.Result) {
         val changedEvidence: Boolean get() = screenshots.imported > 0 || bridge.windowsUpdated > 0
 

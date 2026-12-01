@@ -60,7 +60,7 @@ Options:
 | Option | Meaning |
 |---|---|
 | `--name "Studio Mac"` | Name shown on the phone (default: this Mac's name) |
-| `--device SERIAL` | Which phone to use when more than one is connected (`adb devices`) |
+| `--device SERIAL` | Which phone to use (`adb devices`). Once set, snapshots go only to that phone; while it is unplugged nothing is sent, even if another phone is connected |
 | `--carrier folder --folder PATH` | Write into a folder (for example one a sync app mirrors to the phone) instead of using adb |
 | `--enable-claude` | Also read Claude Code's usage report, at most hourly |
 | `--no-launchagent` | Don't schedule runs; you run `run` yourself |

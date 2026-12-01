@@ -495,10 +495,13 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
             BridgeInbox.pendingProposal(getApplication(), capture)
         }
 
+    // Pairing changes wait for any capture pass in flight: a pass still holding the old
+    // pairings must not write a just-removed pairing or its links back.
+
     fun confirmBridgePairing(proposal: com.demeter.app.bridge.PairingProposal) {
         val app = getApplication<DemeterApp>()
         viewModelScope.launch {
-            BridgeInbox.confirmPairing(app, proposal)
+            CapturePass.exclusive { BridgeInbox.confirmPairing(app, proposal) }
             CapturePass.run(app, "manual")
             captureChanged()
         }
@@ -507,25 +510,34 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
     fun unpairBridge(bridgeId: String) {
         val app = getApplication<DemeterApp>()
         viewModelScope.launch {
-            BridgeInbox.unpair(app, bridgeId)
+            CapturePass.exclusive { BridgeInbox.unpair(app, capture, bridgeId) }
             captureChanged()
         }
     }
 
-    fun linkBridgeWindow(unlinked: BridgeInbox.Unlinked, accountId: String) {
+    /** Links (or re-links) a bridge window to [target]; a new account is made only if one is picked. */
+    fun linkBridgeWindow(question: BridgeInbox.Unlinked, target: BridgeInbox.LinkTarget) {
         val app = getApplication<DemeterApp>()
         viewModelScope.launch {
-            BridgeInbox.link(app, capture, unlinked, accountId)
+            CapturePass.exclusive { BridgeInbox.link(app, capture, question, target) }
             CapturePass.run(app, "manual")
             captureChanged()
         }
     }
 
-    fun linkBridgeWindowToNewAccount(unlinked: BridgeInbox.Unlinked) {
+    /** Turns the Mac bridge off: unpairs every Mac, drops its questions and stops watching the folder. */
+    fun disableBridge() {
+        val app = getApplication<DemeterApp>()
         viewModelScope.launch {
-            if (!repo.canAddAccount(unlinked.provider)) return@launch
-            val accountId = repo.addAccount(unlinked.provider, unlinked.provider.displayLabel)
-            linkBridgeWindow(unlinked, accountId)
+            CapturePass.exclusive {
+                container.db.bridgeDao().pairingsOnce().forEach { BridgeInbox.unpair(app, capture, it.bridgeId) }
+                capture.bridgeUnlinkedJson = null
+                capture.bridgeTree?.let { FolderGrants.release(app, it) }
+                capture.bridgeTree = null
+            }
+            CaptureJobs.schedule(app)
+            captureChanged()
+            repo.logEvent(null, null, "bridge_disabled", "Stopped watching for your Mac.")
         }
     }
 

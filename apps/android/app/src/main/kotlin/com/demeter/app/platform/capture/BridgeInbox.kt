@@ -11,8 +11,10 @@ import com.demeter.app.data.BridgeWindowLinkEntity
 import com.demeter.app.data.InboxLedgerEntity
 import com.demeter.domain.model.CapacityState
 import com.demeter.domain.model.ConfirmationState
+import com.demeter.domain.model.MonitoredAccount
 import com.demeter.domain.model.Provider
 import com.demeter.domain.model.SourceType
+import com.demeter.domain.model.UsageWindow
 import com.demeter.domain.model.WindowKind
 import kotlinx.coroutines.flow.first
 import org.json.JSONArray
@@ -32,6 +34,9 @@ object BridgeInbox {
 
     const val SOURCE = "BRIDGE"
 
+    /** Starts a pairing's lastStatus when the latest snapshot was refused, so the screen can flag it. */
+    const val IGNORED = "Last snapshot ignored: "
+
     /** Unchanged values are re-recorded at most this often, to keep evidence age honest. */
     private val REFRESH_UNCHANGED_AFTER: Duration = Duration.ofMinutes(30)
 
@@ -49,8 +54,20 @@ object BridgeInbox {
         }
     }
 
-    /** A bridge window Demeter couldn't link on its own; the Automatic capture screen asks. */
-    data class Unlinked(val windowKey: String, val provider: Provider, val label: String, val windowMinutes: Int?)
+    /** A window the Mac [bridgeId] reported that Demeter couldn't link on its own; the Automatic capture screen asks. */
+    data class Unlinked(
+        val windowKey: String,
+        val provider: Provider,
+        val label: String,
+        val windowMinutes: Int?,
+        val bridgeId: String,
+    )
+
+    /**
+     * A place a bridge window can go: an account's existing window, a new window in it
+     * ([windowId] null), or a new account ([accountId] null too). [description] completes "Link to …".
+     */
+    data class LinkTarget(val accountId: String?, val windowId: String?, val description: String)
 
     /** A pairing file in the folder whose key is not pinned yet — waiting for the fingerprint check. */
     suspend fun pendingProposal(app: DemeterApp, settings: CaptureSettings): PairingProposal? {
@@ -62,7 +79,9 @@ object BridgeInbox {
         val file = children.firstOrNull { it.name == BridgeProtocol.PAIRING_FILE } ?: return null
         val proposal = FolderGrants.readText(app, file.uri)?.let { BridgeProtocol.parsePairing(it).getOrNull() } ?: return null
         val pinned = app.container.db.bridgeDao().pairingsOnce()
-        return proposal.takeIf { p -> pinned.none { it.bridgeId == p.bridgeId && it.keyId == p.keyId } }
+        // One key, one pairing: the same key under another bridge id (a copied pairing file)
+        // would show the very fingerprint the user already trusts, so it is never offered.
+        return proposal.takeIf { p -> pinned.none { it.keyId == p.keyId } }
     }
 
     suspend fun confirmPairing(app: DemeterApp, proposal: PairingProposal) {
@@ -90,38 +109,41 @@ object BridgeInbox {
         )
     }
 
-    suspend fun unpair(app: DemeterApp, bridgeId: String) {
+    suspend fun unpair(app: DemeterApp, settings: CaptureSettings, bridgeId: String) {
         val dao = app.container.db.bridgeDao()
         val name = dao.pairing(bridgeId)?.name ?: "your Mac"
         dao.deletePairing(bridgeId)
         dao.deleteLinksFor(bridgeId)
+        // Its open questions go too: no answer to them could be applied any more.
+        settings.bridgeUnlinkedJson = encodeUnlinked(
+            decodeUnlinked(settings.bridgeUnlinkedJson).filterNot { it.bridgeId == bridgeId },
+        )
         app.container.repository.logEvent(null, null, "bridge_unpaired", "Unpaired from $name. Its windows keep their last values.")
     }
 
-    /** The user's answer for a window Demeter couldn't place: link it into [accountId]. */
-    suspend fun link(app: DemeterApp, settings: CaptureSettings, unlinked: Unlinked, accountId: String) {
-        val pairing = app.container.db.bridgeDao().pairingsOnce().firstOrNull() ?: return
-        val bridgeId = pairing.bridgeId
-        val kind = kindFor(unlinked.windowMinutes)
-        val sameKind = app.container.repository.latestWindowsOnce()
-            .filter { it.accountId == accountId && it.kind == kind }.singleOrNull()
-        app.container.db.bridgeDao().upsertLink(
-            BridgeWindowLinkEntity(
-                windowKey = unlinked.windowKey,
-                bridgeId = bridgeId,
-                accountId = accountId,
-                windowId = sameKind?.id ?: UUID.randomUUID().toString(),
-                label = sameKind?.label ?: unlinked.label,
-                linkedAtEpochSec = Instant.now().epochSecond,
-            ),
+    /**
+     * The user's answer for where [question]'s window goes — a first answer or a change. Does
+     * nothing if the Mac that reported it is no longer paired, or [target] is no longer offered
+     * (another bridge window took that window meanwhile, or the account limit was reached).
+     */
+    suspend fun link(app: DemeterApp, settings: CaptureSettings, question: Unlinked, target: LinkTarget) {
+        val dao = app.container.db.bridgeDao()
+        val repo = app.container.repository
+        val pairing = dao.pairing(question.bridgeId) ?: return
+        val offered = linkTargets(
+            question, repo.accounts().first(), repo.latestWindowsOnce(), dao.linksOnce(),
+            canAddAccount = repo.canAddAccount(question.provider),
         )
+        if (offered.none { it.accountId == target.accountId && it.windowId == target.windowId }) return
+        val accountId = target.accountId ?: repo.addAccount(question.provider, question.provider.displayLabel)
+        saveLink(app, question, accountId, target.windowId)
         settings.bridgeUnlinkedJson = encodeUnlinked(
-            decodeUnlinked(settings.bridgeUnlinkedJson).filterNot { it.windowKey == unlinked.windowKey },
+            decodeUnlinked(settings.bridgeUnlinkedJson).filterNot { it.windowKey == question.windowKey },
         )
         // Re-read the current snapshot so the newly linked window fills in right away. Its seq
         // was already accepted, so allow that one seq again — it is the same signed file, and
         // windows already applied are skipped as unchanged.
-        app.container.db.bridgeDao().upsertPairing(pairing.copy(lastSeq = (pairing.lastSeq - 1).coerceAtLeast(0)))
+        dao.rewindSeq(pairing.bridgeId)
         app.container.db.inboxDao().clearLedger(SOURCE)
     }
 
@@ -159,33 +181,38 @@ object BridgeInbox {
         return when (val opened = BridgeProtocol.open(json, pinned, now)) {
             is OpenResult.Rejected -> {
                 inbox.upsertLedger(ledger("REJECTED"))
+                dao.recordRejected(now.epochSecond, IGNORED + opened.reason)
                 app.container.repository.logEvent(null, null, "bridge_rejected", "A snapshot from your Mac was ignored: ${opened.reason}")
                 Result(pairingWaiting = pairingWaiting, rejected = opened.reason)
             }
             is OpenResult.Accepted -> {
                 val snapshot = opened.snapshot
                 val pairing = pairings.first { it.bridgeId == snapshot.bridgeId }
+                // Two windows of one provider and length (Claude's all-models and Fable weeks)
+                // could each pass for the account's window of that length: neither is placed alone.
+                val perKind = snapshot.windows.groupingBy { it.provider to kindFor(it.windowMinutes) }.eachCount()
                 var updated = 0
                 val unlinked = mutableListOf<Unlinked>()
                 for (w in snapshot.windows) {
-                    when (val outcome = applyWindow(app, pairing, w, now)) {
+                    val ambiguous = perKind.getValue(w.provider to kindFor(w.windowMinutes)) > 1
+                    when (val outcome = applyWindow(app, pairing, w, now, ambiguous)) {
                         is WindowOutcome.Written -> updated++
                         is WindowOutcome.NeedsLink -> unlinked += outcome.unlinked
                         WindowOutcome.Skipped -> Unit
                     }
                 }
-                dao.upsertPairing(
-                    pairing.copy(
-                        lastSeq = snapshot.seq,
-                        lastIssuedAtEpochSec = snapshot.issuedAt.epochSecond,
-                        lastCheckedAtEpochSec = now.epochSecond,
-                        lastStatus = snapshot.collectors.joinToString(" · ") { c ->
-                            when (c.status) {
-                                "ok" -> "${collectorName(c.id)} OK"
-                                else -> "${collectorName(c.id)}: ${c.detail ?: c.status}"
-                            }
-                        }.ifBlank { null },
-                    ),
+                dao.recordAccepted(
+                    bridgeId = pairing.bridgeId,
+                    keyId = pairing.keyId,
+                    seq = snapshot.seq,
+                    issuedAt = snapshot.issuedAt.epochSecond,
+                    checkedAt = now.epochSecond,
+                    status = snapshot.collectors.joinToString(" · ") { c ->
+                        when (c.status) {
+                            "ok" -> "${collectorName(c.id)} OK"
+                            else -> "${collectorName(c.id)}: ${c.detail ?: c.status}"
+                        }
+                    }.ifBlank { null },
                 )
                 settings.bridgeUnlinkedJson = encodeUnlinked(unlinked)
                 inbox.upsertLedger(ledger("ACCEPTED"))
@@ -200,15 +227,24 @@ object BridgeInbox {
         data class NeedsLink(val unlinked: Unlinked) : WindowOutcome
     }
 
-    private suspend fun applyWindow(app: DemeterApp, pairing: BridgePairingEntity, w: BridgeWindow, now: Instant): WindowOutcome {
+    private suspend fun applyWindow(
+        app: DemeterApp,
+        pairing: BridgePairingEntity,
+        w: BridgeWindow,
+        now: Instant,
+        ambiguous: Boolean,
+    ): WindowOutcome {
         // A Mac clock running ahead must not date evidence in the future.
         val observedAt = minOf(w.observedAt, now)
         val dao = app.container.db.bridgeDao()
         val repo = app.container.repository
         val kind = kindFor(w.windowMinutes)
-        val label = labelFor(w)
-        val link = dao.link(w.windowKey) ?: autoLink(app, pairing, w, kind, label)
-            ?: return WindowOutcome.NeedsLink(Unlinked(w.windowKey, w.provider, label, w.windowMinutes))
+        val question = Unlinked(
+            w.windowKey, w.provider, labelFor(w.collector, w.provider, w.limitId, w.windowMinutes),
+            w.windowMinutes, pairing.bridgeId,
+        )
+        val link = dao.link(w.windowKey) ?: autoLink(app, question, ambiguous)
+            ?: return WindowOutcome.NeedsLink(question)
 
         val latest = repo.latestForWindow(link.windowId)
         // The user removed this window: stop feeding it rather than resurrecting it.
@@ -241,32 +277,86 @@ object BridgeInbox {
         return WindowOutcome.Written
     }
 
-    /**
-     * Links a bridge window without asking when there is exactly one sensible target: the
-     * provider's only account, and within it the only window of the same kind (or a new one).
-     */
-    private suspend fun autoLink(
-        app: DemeterApp,
-        pairing: BridgePairingEntity,
-        w: BridgeWindow,
-        kind: WindowKind,
-        label: String,
-    ): BridgeWindowLinkEntity? {
+    private suspend fun autoLink(app: DemeterApp, question: Unlinked, ambiguous: Boolean): BridgeWindowLinkEntity? {
         val repo = app.container.repository
-        val account = repo.accounts().first().filter { it.provider == w.provider }.singleOrNull() ?: return null
-        val sameKind = repo.latestWindowsOnce().filter { it.accountId == account.id && it.kind == kind }
-        if (sameKind.size > 1) return null
+        val target = autoTarget(
+            question, ambiguous, repo.accounts().first(), repo.latestWindowsOnce(),
+            app.container.db.bridgeDao().linksOnce(),
+        ) ?: return null
+        return target.accountId?.let { saveLink(app, question, it, target.windowId) }
+    }
+
+    /** Saves that [question]'s window feeds [windowId] of [accountId], or a new window there when null. */
+    private suspend fun saveLink(app: DemeterApp, question: Unlinked, accountId: String, windowId: String?): BridgeWindowLinkEntity {
+        val repo = app.container.repository
         val link = BridgeWindowLinkEntity(
-            windowKey = w.windowKey,
-            bridgeId = pairing.bridgeId,
-            accountId = account.id,
-            windowId = sameKind.singleOrNull()?.id ?: UUID.randomUUID().toString(),
-            label = sameKind.singleOrNull()?.label ?: label,
+            windowKey = question.windowKey,
+            bridgeId = question.bridgeId,
+            accountId = accountId,
+            windowId = windowId ?: UUID.randomUUID().toString(),
+            label = windowId?.let { repo.latestForWindow(it)?.label } ?: question.label,
             linkedAtEpochSec = Instant.now().epochSecond,
         )
         app.container.db.bridgeDao().upsertLink(link)
-        repo.logEvent(account.id, link.windowId, "bridge_linked", "Your Mac now updates ${link.label} on ${account.nickname}.")
+        val nickname = app.container.db.accountDao().account(accountId)?.nickname ?: "this account"
+        repo.logEvent(accountId, link.windowId, "bridge_linked", "Your Mac now updates ${link.label} on $nickname.")
         return link
+    }
+
+    /**
+     * Where a bridge window goes without asking, or null when the user should choose. Only when
+     * the provider has one account and that account has no window of this length (a new one is
+     * made) or exactly one that no other bridge window feeds. [ambiguous]: the snapshot holds
+     * another window of the same provider and length, so either could be the one meant.
+     */
+    fun autoTarget(
+        question: Unlinked,
+        ambiguous: Boolean,
+        accounts: List<MonitoredAccount>,
+        windows: List<UsageWindow>,
+        links: List<BridgeWindowLinkEntity>,
+    ): LinkTarget? {
+        if (ambiguous) return null
+        val account = accounts.filter { it.provider == question.provider }.singleOrNull() ?: return null
+        val sameKind = windows.filter { it.accountId == account.id && it.kind == kindFor(question.windowMinutes) }
+        if (sameKind.isEmpty()) return LinkTarget(account.id, null, "a new window on ${account.nickname}")
+        val only = sameKind.singleOrNull() ?: return null
+        val fedByAnother = links.any { it.windowId == only.id && it.windowKey != question.windowKey }
+        return if (fedByAnother) null else LinkTarget(account.id, only.id, "${only.label} on ${account.nickname}")
+    }
+
+    /**
+     * Every place the user may put [question]'s window: each window of the same length that no
+     * other bridge window feeds, a new window in each of the provider's accounts, and a new
+     * account while [canAddAccount].
+     */
+    fun linkTargets(
+        question: Unlinked,
+        accounts: List<MonitoredAccount>,
+        windows: List<UsageWindow>,
+        links: List<BridgeWindowLinkEntity>,
+        canAddAccount: Boolean,
+    ): List<LinkTarget> {
+        val kind = kindFor(question.windowMinutes)
+        val fedByOthers = links.filter { it.windowKey != question.windowKey }.map { it.windowId }.toSet()
+        val inAccounts = accounts.filter { it.provider == question.provider }.flatMap { account ->
+            windows.filter { it.accountId == account.id && it.kind == kind && it.id !in fedByOthers }
+                .map { LinkTarget(account.id, it.id, "${it.label} on ${account.nickname}") } +
+                LinkTarget(account.id, null, "a new window on ${account.nickname}")
+        }
+        val newAccount = LinkTarget(null, null, "a new ${question.provider.displayLabel} account")
+        return if (canAddAccount) inAccounts + newAccount else inAccounts
+    }
+
+    /** Asks again where an existing link's window goes; null for a key this version can't read. */
+    fun questionFor(link: BridgeWindowLinkEntity): Unlinked? {
+        // The key is "<provider>/<collector family>/<limit id>/<minutes or none>" (BridgeWindow.windowKey).
+        val parts = link.windowKey.split('/')
+        if (parts.size < 4) return null
+        val provider = Provider.entries.firstOrNull { it.name == parts.first() } ?: return null
+        val minutes = parts.last().toIntOrNull()
+        val limitId = parts.subList(2, parts.size - 1).joinToString("/")
+        return Unlinked(link.windowKey, provider, labelFor(parts[1], provider, limitId, minutes), minutes, link.bridgeId)
     }
 
     private fun kindFor(minutes: Int?): WindowKind = when (minutes) {
@@ -277,19 +367,19 @@ object BridgeInbox {
         else -> WindowKind.CUSTOM
     }
 
-    private fun labelFor(w: BridgeWindow): String {
-        val product = when (w.collector) {
+    private fun labelFor(collector: String, provider: Provider, limitId: String, minutes: Int?): String {
+        val product = when (collector) {
             "codex", "codex-rollout" -> "Codex"
             "claude" -> "Claude"
-            else -> w.provider.displayLabel
+            else -> provider.displayLabel
         }
-        val span = when (kindFor(w.windowMinutes)) {
+        val span = when (kindFor(minutes)) {
             WindowKind.SESSION -> "5-hour"
             WindowKind.WEEKLY -> "weekly"
             WindowKind.MONTHLY -> "monthly"
-            else -> w.windowMinutes?.let { if (it % 60 == 0) "${it / 60}-hour" else "$it-minute" } ?: "limit"
+            else -> minutes?.let { if (it % 60 == 0) "${it / 60}-hour" else "$it-minute" } ?: "limit"
         }
-        val bucket = w.limitId.takeUnless { it == "default" || it == "codex" }?.let { " ($it)" }.orEmpty()
+        val bucket = limitId.takeUnless { it == "default" || it == "codex" }?.let { " ($it)" }.orEmpty()
         return "$product $span$bucket"
     }
 
@@ -305,7 +395,7 @@ object BridgeInbox {
         list.forEach {
             arr.put(
                 JSONObject().put("key", it.windowKey).put("provider", it.provider.name).put("label", it.label)
-                    .put("minutes", it.windowMinutes ?: JSONObject.NULL),
+                    .put("minutes", it.windowMinutes ?: JSONObject.NULL).put("bridge", it.bridgeId),
             )
         }
     }.toString()
@@ -315,7 +405,9 @@ object BridgeInbox {
         (0 until arr.length()).mapNotNull { i ->
             val o = arr.getJSONObject(i)
             val provider = runCatching { Provider.valueOf(o.getString("provider")) }.getOrNull() ?: return@mapNotNull null
-            Unlinked(o.getString("key"), provider, o.getString("label"), if (o.isNull("minutes")) null else o.optInt("minutes"))
+            // A question saved before it named its Mac can't be answered; the next snapshot asks again.
+            val bridgeId = o.optString("bridge").ifEmpty { return@mapNotNull null }
+            Unlinked(o.getString("key"), provider, o.getString("label"), if (o.isNull("minutes")) null else o.optInt("minutes"), bridgeId)
         }
     }.getOrDefault(emptyList())
 }
