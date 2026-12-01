@@ -68,9 +68,10 @@ fun CompareScreen(
     onAddAccount: () -> Unit,
 ) {
     val accounts by viewModel.repo.accounts().collectAsStateWithLifecycle(initialValue = emptyList())
-    val windows by viewModel.repo.latestWindows().collectAsStateWithLifecycle(initialValue = emptyList())
-    val rules by viewModel.repo.rules().collectAsStateWithLifecycle(initialValue = emptyList())
+    val states by viewModel.repo.windowStates().collectAsStateWithLifecycle(initialValue = emptyList())
     val now by nowTicker()
+    val windows = remember(states, now) { states.map { it.at(now) } }
+    val rules by viewModel.repo.rules().collectAsStateWithLifecycle(initialValue = emptyList())
 
     // One pane per provider the user actually has accounts for — so Gemini appears once added,
     // and the view never shows an empty pane for a provider they don't use. Ordered Claude,

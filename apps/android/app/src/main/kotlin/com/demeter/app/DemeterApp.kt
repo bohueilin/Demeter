@@ -6,6 +6,7 @@ import com.demeter.app.data.DemeterRepository
 import com.demeter.app.platform.AlarmScheduler
 import com.demeter.app.platform.NotificationHelper
 import com.demeter.app.platform.Reconciler
+import com.demeter.app.platform.capture.CaptureJobs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -31,5 +32,7 @@ class DemeterApp : Application() {
         NotificationHelper.ensureChannels(this)
         // Launch-time repair: platform alarms are derived state and never trusted.
         appScope.launch { container.reconciler.reconcile("app_launch") }
+        // Keep the background pass scheduled (it survives reboots once registered).
+        CaptureJobs.schedule(this)
     }
 }

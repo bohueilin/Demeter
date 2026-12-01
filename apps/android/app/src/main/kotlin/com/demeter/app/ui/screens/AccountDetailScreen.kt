@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -64,13 +65,14 @@ fun AccountDetailScreen(
     onDeleted: () -> Unit,
 ) {
     val account by viewModel.repo.accountFlow(accountId).collectAsStateWithLifecycle(initialValue = null)
-    val allWindows by viewModel.repo.latestWindows().collectAsStateWithLifecycle(initialValue = emptyList())
+    val states by viewModel.repo.windowStates().collectAsStateWithLifecycle(initialValue = emptyList())
+    val now by nowTicker()
+    val allWindows = remember(states, now) { states.map { it.at(now) } }
     val rules by viewModel.repo.rules().collectAsStateWithLifecycle(initialValue = emptyList())
     val events by viewModel.repo.reminderDao.eventsForAccount(accountId)
         .collectAsStateWithLifecycle(initialValue = emptyList())
     val nextScheduled by viewModel.repo.reminderDao.nextScheduledForAccount(accountId)
         .collectAsStateWithLifecycle(initialValue = null)
-    val now by nowTicker()
     var confirmDelete by remember { mutableStateOf(false) }
 
     // Fixed order: session windows first, then weekly/monthly/etc; within a kind, the
@@ -132,6 +134,25 @@ fun AccountDetailScreen(
                 }
             }
 
+            // The provider's own usage page: a screenshot there updates this account by itself
+            // when the Screenshot Inbox is on.
+            account?.let { acct ->
+                item {
+                    val context = androidx.compose.ui.platform.LocalContext.current
+                    androidx.compose.material3.TextButton(onClick = { openUsagePage(context, acct.provider) }) {
+                        Icon(Icons.Filled.OpenInNew, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            if (com.demeter.app.platform.ProviderLinks.hasUsagePage(acct.provider)) {
+                                "Open ${acct.provider.displayLabel} usage page"
+                            } else {
+                                "Open ${acct.provider.displayLabel}"
+                            },
+                        )
+                    }
+                }
+            }
+
             if (nextScheduled != null) {
                 item {
                     Text(
@@ -170,6 +191,14 @@ fun AccountDetailScreen(
                             Text(
                                 "Resets ${TimeFormat.resetLabel(it)} · ${TimeFormat.untilPhrase(it, now)}",
                                 style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                        window.projection?.let { p ->
+                            Text(
+                                "Projected from the reset you last recorded (${TimeFormat.resetLabel(p.lastObservedReset)}). " +
+                                    "What remains this cycle hasn't been checked yet.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         Spacer(Modifier.height(8.dp))

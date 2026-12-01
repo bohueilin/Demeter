@@ -273,6 +273,80 @@ class DemeterRepository(private val db: DemeterDb) {
         logEvent(accountId, windowId, "window_removed", "Usage window removed.")
     }
 
+    // ---- automatic imports (Screenshot Inbox) ----
+
+    fun pendingImports(): Flow<List<PendingImportEntity>> = db.inboxDao().pending()
+
+    fun inboxImportedSince(source: String, sinceEpochSec: Long): Flow<Int> =
+        db.inboxDao().importedSince(source, sinceEpochSec)
+
+    suspend fun pendingImport(id: String): PendingImportEntity? = db.inboxDao().pendingById(id)
+
+    suspend fun queueForReview(pending: PendingImportEntity) = db.inboxDao().upsertPending(pending)
+
+    suspend fun discardPending(id: String) = db.inboxDao().deletePending(id)
+
+    /**
+     * Applies parsed usage windows to [accountId] as evidence observed at [capturedAt].
+     * Windows match existing ones by label; anything new becomes a new window. A window
+     * whose current evidence is NEWER than the capture is left alone — an old screenshot
+     * must never overwrite fresher evidence. Returns the import record (for Undo), or null
+     * when nothing was written.
+     */
+    suspend fun applyImport(
+        accountId: String,
+        windows: List<UsageScreenParser.ParsedWindow>,
+        capturedAt: Instant,
+        source: SourceType,
+        confirmation: ConfirmationState,
+    ): ImportRecordEntity? {
+        val existing = latestWindowsOnce().filter { it.accountId == accountId }
+        val written = mutableListOf<Long>()
+        val labels = mutableListOf<String>()
+        for (w in windows) {
+            val match = existing.firstOrNull { it.label.equals(w.label, ignoreCase = true) }
+            if (match != null && match.observedAt.isAfter(capturedAt)) continue
+            val capacity = when {
+                w.exhausted -> CapacityState.Exhausted
+                w.remainingPercent != null -> CapacityState.Known(w.remainingPercent)
+                else -> CapacityState.UnknownLimit()
+            }
+            val (_, rowId) = recordEvidenceRow(
+                accountId = accountId,
+                windowId = match?.id,
+                label = w.label,
+                kind = w.kind,
+                capacity = capacity,
+                resetAt = w.resetAt,
+                duration = w.kind.defaultDuration,
+                source = source,
+                note = "Imported from a screenshot",
+                observedAt = capturedAt,
+                confirmation = confirmation,
+                quiet = true,
+            )
+            written += rowId
+            labels += when (capacity) {
+                is CapacityState.Known -> "${w.label} ${capacity.remainingPercent}% left"
+                is CapacityState.Exhausted -> "${w.label} used up"
+                is CapacityState.UnknownLimit -> w.label
+            }
+        }
+        if (written.isEmpty()) return null
+        val record = ImportRecordEntity(
+            importId = UUID.randomUUID().toString(),
+            createdAtEpochSec = Instant.now().epochSecond,
+            source = source.name,
+            accountId = accountId,
+            evidenceRowIdsCsv = written.joinToString(","),
+            summary = labels.joinToString(" · "),
+            undone = false,
+        )
+        db.inboxDao().upsertImportRecord(record)
+        logEvent(accountId, null, "screenshot_imported", "Updated from your screenshot: ${record.summary}.")
+        return record
+    }
+
     // ---- reminder rules ----
 
     fun rules(): Flow<List<ReminderRule>> =

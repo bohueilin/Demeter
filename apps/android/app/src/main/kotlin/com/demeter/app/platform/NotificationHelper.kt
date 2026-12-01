@@ -25,7 +25,12 @@ object NotificationHelper {
 
     const val CHANNEL_REMINDERS = "usage_reminders"
     const val CHANNEL_SERVICE = "service_alerts"
+    const val CHANNEL_CAPTURE = "automatic_updates"
     private const val NOTIFICATION_ID = 1001
+    private const val CAPTURE_ID = 2001
+    const val TAG_REVIEW = "demeter:review"
+
+    fun importTag(importId: String) = "demeter:import:$importId"
 
     fun ensureChannels(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
@@ -48,6 +53,89 @@ object NotificationHelper {
                 NotificationManager.IMPORTANCE_LOW,
             ).apply { description = "Connection and app status" },
         )
+        nm.createNotificationChannel(
+            NotificationChannel(
+                CHANNEL_CAPTURE,
+                "Automatic updates",
+                NotificationManager.IMPORTANCE_LOW,
+            ).apply {
+                description = "When Demeter updates an account from a screenshot or your Mac, with Undo"
+                lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
+            },
+        )
+    }
+
+    /** Quiet confirmation that a screenshot updated an account, with one-tap Undo. */
+    fun postImported(
+        context: Context,
+        importId: String,
+        nickname: String,
+        provider: com.demeter.domain.model.Provider,
+        summary: String,
+    ) {
+        if (!canPost(context)) return
+        val undo = PendingIntent.getBroadcast(
+            context,
+            importId.hashCode(),
+            Intent(context, com.demeter.app.platform.capture.CaptureActionReceiver::class.java)
+                .setAction(com.demeter.app.platform.capture.CaptureActionReceiver.ACTION_UNDO_IMPORT)
+                .putExtra(com.demeter.app.platform.capture.CaptureActionReceiver.EXTRA_IMPORT_ID, importId),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val builder = captureBuilder(
+            context,
+            title = "$nickname updated from your screenshot",
+            body = summary,
+            openIntent = Intent(context, MainActivity::class.java),
+            requestCode = "open:$importId".hashCode(),
+        ).addAction(R.drawable.ic_notification, "Undo", undo)
+        NotificationManagerCompat.from(context).notify(importTag(importId), CAPTURE_ID, builder.build())
+    }
+
+    /** One rolling notification while screenshots wait for a person to look. */
+    fun postNeedsReview(context: Context, newlyQueued: Int) {
+        if (!canPost(context)) return
+        val builder = captureBuilder(
+            context,
+            title = if (newlyQueued == 1) "A screenshot needs a quick look" else "$newlyQueued screenshots need a quick look",
+            body = "Demeter read it but wasn't sure enough to apply it on its own. One tap in Review.",
+            openIntent = Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_DESTINATION, "review"),
+            requestCode = TAG_REVIEW.hashCode(),
+        )
+        NotificationManagerCompat.from(context).notify(TAG_REVIEW, CAPTURE_ID, builder.build())
+    }
+
+    fun cancel(context: Context, tag: String) {
+        NotificationManagerCompat.from(context).cancel(tag, CAPTURE_ID)
+    }
+
+    private fun captureBuilder(
+        context: Context,
+        title: String,
+        body: String,
+        openIntent: Intent,
+        requestCode: Int,
+    ): NotificationCompat.Builder {
+        val contentIntent = PendingIntent.getActivity(
+            context,
+            requestCode,
+            openIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val publicVersion = NotificationCompat.Builder(context, CHANNEL_CAPTURE)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("Demeter updated your usage")
+            .setContentText("Unlock to view details.")
+            .build()
+        return NotificationCompat.Builder(context, CHANNEL_CAPTURE)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setContentIntent(contentIntent)
+            .setAutoCancel(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicVersion)
     }
 
     fun canPost(context: Context): Boolean {

@@ -12,6 +12,8 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import com.demeter.app.ui.screens.AccountDetailScreen
+import com.demeter.app.ui.screens.CaptureScreen
+import com.demeter.app.ui.screens.ReviewScreen
 import com.demeter.app.ui.screens.AddAccountScreen
 import com.demeter.app.ui.screens.CompareScreen
 import com.demeter.app.ui.screens.ImportScreen
@@ -55,7 +57,18 @@ fun DemeterNavHost(navController: NavHostController, viewModel: DemeterViewModel
                 onEditReminder = { accountId, windowId ->
                     navController.navigate("reminder/$accountId/$windowId")
                 },
+                onOpenReview = { navController.navigate("review") },
             )
+        }
+        composable("capture") {
+            CaptureScreen(
+                viewModel = viewModel,
+                onBack = { navController.popBackStack() },
+                onOpenReview = { navController.navigate("review") },
+            )
+        }
+        composable("review") {
+            ReviewScreen(viewModel = viewModel, onBack = { navController.popBackStack() })
         }
         composable("compare") {
             CompareScreen(
@@ -167,7 +180,11 @@ fun DemeterNavHost(navController: NavHostController, viewModel: DemeterViewModel
             )
         }
         composable("settings") {
-            SettingsScreen(viewModel = viewModel, onBack = { navController.popBackStack() })
+            SettingsScreen(
+                viewModel = viewModel,
+                onBack = { navController.popBackStack() },
+                onOpenCapture = { navController.navigate("capture") },
+            )
         }
     }
 }

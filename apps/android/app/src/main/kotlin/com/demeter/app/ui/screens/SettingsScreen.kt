@@ -46,7 +46,7 @@ import com.demeter.app.ui.DemeterViewModel
 import java.time.Instant
 
 @Composable
-fun SettingsScreen(viewModel: DemeterViewModel, onBack: () -> Unit) {
+fun SettingsScreen(viewModel: DemeterViewModel, onBack: () -> Unit, onOpenCapture: () -> Unit = {}) {
     val context = LocalContext.current
     val events by viewModel.repo.reminderDao.events().collectAsStateWithLifecycle(initialValue = emptyList())
     val now by nowTicker()
@@ -71,6 +71,33 @@ fun SettingsScreen(viewModel: DemeterViewModel, onBack: () -> Unit) {
                 .padding(20.dp)
                 .verticalScroll(rememberScrollState()),
         ) {
+            // Automatic capture leads Settings: it is what keeps every other number current.
+            androidx.compose.material3.Card(
+                onClick = onOpenCapture,
+                modifier = Modifier.fillMaxWidth(),
+                colors = androidx.compose.material3.CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                ),
+            ) {
+                Column(Modifier.padding(16.dp)) {
+                    Text(
+                        "Automatic capture",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    Text(
+                        if (viewModel.capture.anyInboxEnabled) {
+                            "On — screenshots and your Mac keep Demeter current."
+                        } else {
+                            "Off — turn on to update from screenshots or your Mac, without typing."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                }
+            }
+            Spacer(Modifier.height(24.dp))
             Text("Reminder health", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
             Spacer(Modifier.height(8.dp))
             Row(modifier = Modifier.fillMaxWidth()) {

@@ -5,6 +5,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.demeter.app.DemeterApp
 import com.demeter.app.data.SampleData
+import com.demeter.app.platform.capture.CaptureJobs
+import com.demeter.app.platform.capture.CapturePass
+import com.demeter.app.platform.capture.CaptureSettings
+import com.demeter.app.platform.capture.FolderGrants
+import com.demeter.app.platform.widget.UsageWidget
 import com.demeter.app.platform.EmailComposer
 import com.demeter.app.platform.NotificationHelper
 import com.demeter.app.platform.TimeFormat
@@ -377,8 +382,105 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
             }
             // "Delete all data" must mean all of it — the saved email address is personal data too.
             prefs.edit().remove(EmailComposer.PREF_EMAIL).apply()
+            // Capture settings and folder grants go too: nothing keeps watching after a wipe.
+            capture.screenshotTree?.let { FolderGrants.release(getApplication(), it) }
+            capture.bridgeTree?.let { FolderGrants.release(getApplication(), it) }
+            capture.clear()
+            CaptureJobs.schedule(getApplication())
+            captureChanged()
+            UsageWidget.refresh(getApplication())
             repo.logEvent(null, null, "deleted_all", "All local data was deleted at the user's request.")
             onDone()
+        }
+    }
+
+    // ---- automatic capture ----
+
+    val capture = CaptureSettings(app)
+
+    /** Bumped whenever capture settings change, so screens re-read the (unobservable) prefs. */
+    val captureVersion = androidx.compose.runtime.mutableIntStateOf(0)
+
+    private fun captureChanged() {
+        captureVersion.intValue++
+    }
+
+    /** Turns the Screenshot Inbox on for [treeUri]; only screenshots taken from now on count. */
+    fun enableScreenshotInbox(treeUri: android.net.Uri, onResult: (Boolean) -> Unit) {
+        val app = getApplication<Application>()
+        if (!FolderGrants.persist(app, treeUri)) {
+            onResult(false)
+            return
+        }
+        capture.screenshotTree?.takeIf { it != treeUri }?.let { FolderGrants.release(app, it) }
+        capture.screenshotTree = treeUri
+        capture.screenshotSinceMs = System.currentTimeMillis()
+        CaptureJobs.schedule(app)
+        captureChanged()
+        viewModelScope.launch {
+            repo.logEvent(
+                null, null, "capture_enabled",
+                "Screenshot Inbox on for ${FolderGrants.displayPath(treeUri)}. New usage screenshots update Demeter by themselves.",
+            )
+        }
+        onResult(true)
+    }
+
+    fun disableScreenshotInbox() {
+        val app = getApplication<Application>()
+        capture.screenshotTree?.let { FolderGrants.release(app, it) }
+        capture.screenshotTree = null
+        CaptureJobs.schedule(app)
+        captureChanged()
+        viewModelScope.launch { repo.logEvent(null, null, "capture_disabled", "Screenshot Inbox turned off.") }
+    }
+
+    fun setAutoApply(enabled: Boolean) {
+        capture.autoApply = enabled
+        captureChanged()
+    }
+
+    /** Runs a capture pass now and reports what it did in one plain sentence. */
+    fun runCaptureNow(onDone: (String) -> Unit) {
+        val app = getApplication<DemeterApp>()
+        viewModelScope.launch {
+            val summary = CapturePass.run(app, "manual")
+            captureChanged()
+            onDone(summary.describe() ?: "Checked — nothing new.")
+        }
+    }
+
+    /** Applies a reviewed screenshot to [accountId], as confirmed evidence. */
+    fun applyPending(pendingId: String, accountId: String, onDone: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val pending = repo.pendingImport(pendingId) ?: return@launch onDone(false)
+            val record = repo.applyImport(
+                accountId = accountId,
+                windows = com.demeter.app.data.ImportCodec.decode(pending.windowsJson),
+                capturedAt = java.time.Instant.ofEpochSecond(pending.capturedAtEpochSec),
+                source = SourceType.SCREENSHOT,
+                confirmation = com.demeter.domain.model.ConfirmationState.INDIVIDUALLY_CONFIRMED,
+            )
+            repo.discardPending(pendingId)
+            container.reconciler.reconcile("inbox")
+            UsageWidget.refresh(getApplication())
+            onDone(record != null)
+        }
+    }
+
+    /** Creates an account for [provider] from a reviewed screenshot, then applies it there. */
+    fun applyPendingAsNewAccount(pendingId: String, provider: Provider, onDone: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            if (!repo.canAddAccount(provider)) return@launch onDone(false)
+            val accountId = repo.addAccount(provider, provider.displayLabel)
+            applyPending(pendingId, accountId, onDone)
+        }
+    }
+
+    fun discardPending(pendingId: String) {
+        viewModelScope.launch {
+            repo.discardPending(pendingId)
+            repo.logEvent(null, null, "import_discarded", "A screenshot waiting in Review was discarded.")
         }
     }
 

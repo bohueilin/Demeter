@@ -1,0 +1,38 @@
+package com.demeter.app.platform.capture
+
+import com.demeter.app.DemeterApp
+import com.demeter.app.platform.widget.UsageWidget
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.time.Instant
+
+/**
+ * One pass of automatic capture: scan the inboxes the user enabled, then repair the reminder
+ * schedule (which also rolls projected cycles forward) and refresh the home-screen widget.
+ * Serialised, because the app opening and a background job can arrive together.
+ */
+object CapturePass {
+
+    private val mutex = Mutex()
+
+    data class Summary(val screenshots: ScreenshotInbox.Result, val bridge: BridgeInbox.Result) {
+        val changedEvidence: Boolean get() = screenshots.imported > 0 || bridge.windowsUpdated > 0
+
+        fun describe(): String? = listOfNotNull(
+            screenshots.describe(),
+            bridge.describe(),
+        ).joinToString(" · ").ifBlank { null }
+    }
+
+    suspend fun run(app: DemeterApp, reason: String): Summary = mutex.withLock {
+        val settings = CaptureSettings(app)
+        val screenshots = ScreenshotInbox.scan(app, settings)
+        val bridge = BridgeInbox.scan(app, settings)
+        val summary = Summary(screenshots, bridge)
+        app.container.reconciler.reconcile(if (summary.changedEvidence) "inbox" else reason)
+        settings.lastPassAtEpochSec = Instant.now().epochSecond
+        summary.describe()?.let { settings.lastPassSummary = it }
+        UsageWidget.refresh(app)
+        summary
+    }
+}

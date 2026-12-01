@@ -54,5 +54,42 @@
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
             </intent-filter>
         </receiver>
+
+        <!-- Automatic capture: plain JobScheduler (no WorkManager, which would merge network
+             and foreground-service permissions). Only the system may bind it. -->
+        <service
+            android:name=".platform.capture.CaptureJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!-- "Undo" on an automatic-import notification; reachable only via our own PendingIntent. -->
+        <receiver
+            android:name=".platform.capture.CaptureActionReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".platform.widget.UsageWidgetProvider"
+            android:exported="false"
+            android:label="Demeter usage">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/usage_widget_info" />
+        </receiver>
+
+        <!-- Quick Settings "Check usage": exported because System UI binds it; the
+             BIND_QUICK_SETTINGS_TILE permission restricts that to the system. -->
+        <service
+            android:name=".platform.tile.CheckUsageTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_notification"
+            android:label="Check usage"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

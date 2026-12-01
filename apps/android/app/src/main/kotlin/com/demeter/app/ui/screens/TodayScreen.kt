@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Inbox
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.OpenInNew
@@ -78,6 +79,7 @@ import com.demeter.domain.model.DashboardPolicy
 import com.demeter.domain.model.MonitoredAccount
 import com.demeter.domain.model.Provider
 import com.demeter.domain.model.UsageWindow
+import com.demeter.domain.reminder.AT_RESET_LEAD_MINUTES
 import com.demeter.domain.reminder.ReminderRule
 import java.time.Instant
 import java.time.ZoneId
@@ -92,11 +94,16 @@ fun TodayScreen(
     onUpdateUsage: (accountId: String, windowId: String) -> Unit,
     onOpenCompare: () -> Unit = {},
     onEditReminder: (accountId: String, windowId: String) -> Unit = { _, _ -> },
+    onOpenReview: () -> Unit = {},
 ) {
     val accounts by viewModel.repo.accounts().collectAsStateWithLifecycle(initialValue = emptyList())
-    val windows by viewModel.repo.latestWindows().collectAsStateWithLifecycle(initialValue = emptyList())
+    val states by viewModel.repo.windowStates().collectAsStateWithLifecycle(initialValue = emptyList())
     val rules by viewModel.repo.rules().collectAsStateWithLifecycle(initialValue = emptyList())
+    val pending by viewModel.repo.pendingImports().collectAsStateWithLifecycle(initialValue = emptyList())
     val now by nowTicker()
+    // Each window as it stands right now: a passed fixed weekly reset is rolled forward to
+    // its current cycle (marked projected), never left showing last week's numbers.
+    val windows = remember(states, now) { states.map { it.at(now) } }
 
     // Quick reminder picker target: an account plus its headline window.
     var quickReminders by remember { mutableStateOf<Pair<MonitoredAccount, UsageWindow>?>(null) }
@@ -172,6 +179,11 @@ fun TodayScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                if (pending.isNotEmpty()) {
+                    item(key = "review", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                        ReviewBanner(count = pending.size, onOpen = onOpenReview, modifier = Modifier.animateItem())
+                    }
+                }
                 if (suggestion != null) {
                     item(key = "suggested", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
                         SuggestedNextBanner(
@@ -235,8 +247,11 @@ private fun todayLine(now: Instant, zone: ZoneId = ZoneId.systemDefault()): Stri
     return "Today · $dayOfWeek, $month ${date.dayOfMonth}"
 }
 
-/** The three most common lead times, quick-armable straight from a card's bell. */
-private val QUICK_LEAD_MINUTES = listOf(3 * 24 * 60, 2 * 24 * 60, 24 * 60)
+/**
+ * The three most common warnings plus the at-reset notice, quick-armable straight from a
+ * card's bell.
+ */
+private val QUICK_LEAD_MINUTES = listOf(3 * 24 * 60, 2 * 24 * 60, 24 * 60, AT_RESET_LEAD_MINUTES)
 
 /**
  * Bottom-sheet quick picker: multi-select 3d/2d/1d reminders for the card's headline
@@ -301,7 +316,7 @@ private fun QuickReminderSheet(
                                 permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                             }
                         },
-                        label = { Text("${TimeFormat.leadPhrase(lead)} before") },
+                        label = { Text(leadChipLabel(lead)) },
                     )
                 }
             }
@@ -357,6 +372,37 @@ private fun summaryLine(accounts: List<MonitoredAccount>, windows: List<UsageWin
         atRisk == 0 -> "${accounts.size} account${if (accounts.size == 1) "" else "s"} · nothing urgent right now"
         atRisk == 1 -> "1 window may reset with capacity remaining"
         else -> "$atRisk windows may reset with capacity remaining"
+    }
+}
+
+/** Screenshot imports Demeter would not apply on its own; one tap each in Review. */
+@Composable
+private fun ReviewBanner(count: Int, onOpen: () -> Unit, modifier: Modifier = Modifier) {
+    Card(
+        onClick = onOpen,
+        modifier = modifier,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+    ) {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                Icons.Filled.Inbox,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (count == 1) "1 screenshot needs a quick look" else "$count screenshots need a quick look",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+                Text(
+                    "Demeter read them but wasn't sure enough to apply them on its own.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+            }
+        }
     }
 }
 
@@ -510,7 +556,7 @@ private fun AccountCard(
                         Text(primary.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         primary.resetAt?.let {
                             Text(
-                                "Resets ${TimeFormat.resetLabel(it)}",
+                                "Resets ${TimeFormat.resetLabel(it)}" + if (primary.projection != null) " · projected" else "",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

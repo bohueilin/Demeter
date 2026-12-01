@@ -11,13 +11,26 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.IntentCompat
 import androidx.navigation.compose.rememberNavController
+import kotlinx.coroutines.launch
+import com.demeter.app.platform.capture.CapturePass
 import com.demeter.app.ui.DemeterNavHost
 import com.demeter.app.ui.DemeterViewModel
 import com.demeter.app.ui.theme.DemeterTheme
 
 class MainActivity : ComponentActivity() {
 
+    companion object {
+        /** A screen to open from a notification; only known values are honoured. */
+        const val EXTRA_DESTINATION = "destination"
+        private val DESTINATIONS = setOf("review", "capture")
+    }
+
     private val viewModel: DemeterViewModel by viewModels()
+
+    private val pendingDestination = mutableStateOf<String?>(null)
+
+    private fun extractDestination(intent: Intent?): String? =
+        intent?.getStringExtra(EXTRA_DESTINATION)?.takeIf { it in DESTINATIONS }
 
     /** Set from notification taps; validated because the extra is attacker-controllable. */
     private val pendingAccountId = mutableStateOf<String?>(null)
@@ -41,6 +54,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         pendingAccountId.value = extractAccountId(intent)
+        pendingDestination.value = extractDestination(intent)
         sharedImage.value = extractSharedImage(intent)
         setContent {
             DemeterTheme {
@@ -66,6 +80,13 @@ class MainActivity : ComponentActivity() {
                         runCatching { navController.navigate("account/$target") }
                     }
                 }
+                val destination = pendingDestination.value
+                LaunchedEffect(destination) {
+                    if (destination != null && viewModel.onboarded) {
+                        pendingDestination.value = null
+                        runCatching { navController.navigate(destination) { launchSingleTop = true } }
+                    }
+                }
                 val shared = sharedImage.value
                 LaunchedEffect(shared) {
                     if (shared != null) {
@@ -87,6 +108,15 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         pendingAccountId.value = extractAccountId(intent)
+        pendingDestination.value = extractDestination(intent)
         extractSharedImage(intent)?.let { sharedImage.value = it }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // Opening Demeter is the freshest moment to look for new screenshots and roll
+        // projected cycles forward; the background job covers the rest of the time.
+        val app = application as DemeterApp
+        app.appScope.launch { CapturePass.run(app, "app_open") }
     }
 }

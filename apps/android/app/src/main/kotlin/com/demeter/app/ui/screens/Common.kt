@@ -82,7 +82,13 @@ fun usageBadge(axis: UsageAxis, window: UsageWindow, now: Instant): AxisBadge {
         )
         UsageAxis.EXHAUSTED -> AxisBadge("Exhausted", colors.exhausted, Icons.Filled.HourglassEmpty)
         UsageAxis.RESET_PASSED -> AxisBadge("Reset likely happened", colors.useSoon, Icons.Filled.Refresh)
-        UsageAxis.UNKNOWN -> AxisBadge("Remaining not available", colors.unknown, Icons.Filled.Help)
+        // A projected cycle's capacity exists at the provider — Demeter just hasn't seen it
+        // since the reset. Say that, rather than implying the provider hides it.
+        UsageAxis.UNKNOWN -> if (window.projection != null) {
+            AxisBadge("New cycle — not checked yet", colors.unknown, Icons.Filled.Refresh)
+        } else {
+            AxisBadge("Remaining not available", colors.unknown, Icons.Filled.Help)
+        }
     }
 }
 

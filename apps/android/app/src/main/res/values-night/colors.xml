@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Home-screen widget, dark. Text 13.1:1 and secondary 8.4:1 on the widget surface. -->
+    <color name="widget_bg">#1C1B16</color>
+    <color name="widget_text">#EAE5D9</color>
+    <color name="widget_text_secondary">#BDB8AA</color>
+    <color name="widget_accent">#D9A441</color>
+</resources>
