@@ -79,9 +79,11 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
                             is CapacityState.Exhausted -> "used up"
                             is CapacityState.UnknownLimit -> "remaining not shown"
                         }
-                        val reset = w.resetAt
-                            ?.let { "resets ${TimeFormat.resetLabel(it)} (${TimeFormat.untilPhrase(it, now)})" }
-                            ?: "no reset time recorded"
+                        // A reset the screen gave only by day is named by day, never counted to a midnight.
+                        val reset = w.resetAt?.let {
+                            "resets ${TimeFormat.parsedResetLabel(it, w.resetTimeShown)} " +
+                                "(${TimeFormat.untilReset(it, w.resetTimeShown, now)})"
+                        } ?: "no reset time recorded"
                         appendLine("  • ${w.label}: $capacity — $reset")
                         appendLine("      updated ${TimeFormat.agoPhrase(w.observedAt, now)}")
                     }
@@ -127,10 +129,15 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
         duration: Duration?,
         source: SourceType,
         note: String?,
+        // False keeps a date-only reset ("resets on October 31") date-only when it is re-saved.
+        resetTimeShown: Boolean = true,
         onDone: () -> Unit = {},
     ) {
         viewModelScope.launch {
-            repo.recordEvidence(accountId, windowId, label, kind, capacity, resetAt, duration, source, note)
+            repo.recordEvidence(
+                accountId, windowId, label, kind, capacity, resetAt, duration, source, note,
+                resetTimeShown = resetTimeShown,
+            )
             container.reconciler.reconcile("evidence_change")
             UsageWidget.refresh(getApplication())
             onDone()

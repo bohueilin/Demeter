@@ -623,7 +623,8 @@ private fun AccountCard(
                         Text(primary.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                         primary.resetAt?.let {
                             Text(
-                                "Resets ${TimeFormat.resetLabel(it)}" + if (primary.projection != null) " · projected" else "",
+                                "Resets ${TimeFormat.parsedResetLabel(it, primary.resetTimeShown)}" +
+                                    if (primary.projection != null) " · projected" else "",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

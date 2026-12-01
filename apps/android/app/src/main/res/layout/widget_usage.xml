@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Rows (widget_usage_row) are added in code, as many as the widget's height holds; the
-     vertical spacing here is what UsageWidget.rowsThatFit counts on. -->
+<!-- Rows (widget_usage_row, or widget_usage_row_compact when not even one fits) are added in
+     code, as many as the widget's height holds; the vertical spacing here is what
+     UsageWidget.fit counts on. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/w_root"
     android:layout_width="match_parent"
@@ -10,14 +11,34 @@
     android:paddingHorizontal="16dp"
     android:paddingVertical="12dp">
 
-    <TextView
-        android:id="@+id/w_title"
+    <!-- The title line also counts the accounts that didn't fit ("+2 more"). The count is
+         sized before the title, so a narrow widget shortens "Demeter", never the count, and
+         being on the first line it is never the line a short widget cuts off. -->
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="Demeter"
-        android:textColor="@color/widget_accent"
-        android:textSize="12sp"
-        android:textStyle="bold" />
+        android:orientation="horizontal">
+        <TextView
+            android:id="@+id/w_title"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="Demeter"
+            android:textColor="@color/widget_accent"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+        <TextView
+            android:id="@+id/w_more"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:maxLines="1"
+            android:textColor="@color/widget_text_secondary"
+            android:textSize="12sp"
+            android:visibility="gone" />
+    </LinearLayout>
 
     <TextView
         android:id="@+id/w_empty"
@@ -34,15 +55,4 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical" />
-
-    <TextView
-        android:id="@+id/w_more"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
-        android:ellipsize="end"
-        android:maxLines="1"
-        android:textColor="@color/widget_text_secondary"
-        android:textSize="12sp"
-        android:visibility="gone" />
 </LinearLayout>

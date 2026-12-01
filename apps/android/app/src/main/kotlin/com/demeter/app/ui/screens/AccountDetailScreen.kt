@@ -189,7 +189,8 @@ fun AccountDetailScreen(
                         }
                         window.resetAt?.let {
                             Text(
-                                "Resets ${TimeFormat.resetLabel(it)} · ${TimeFormat.untilReset(it, window.resetTimeShown, now)}",
+                                "Resets ${TimeFormat.parsedResetLabel(it, window.resetTimeShown)} · " +
+                                    TimeFormat.untilReset(it, window.resetTimeShown, now),
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                         }

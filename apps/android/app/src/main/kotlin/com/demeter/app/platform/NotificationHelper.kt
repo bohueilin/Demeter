@@ -219,13 +219,14 @@ object NotificationHelper {
                     "${account.nickname}: ${window.label} period ended" to
                         "A fresh ${provider.displayLabel} allowance starts the next time you use it."
                 } else {
-                    // Delivery only says this once the reset has surely happened; for a date-only
-                    // reset that is the end of its day, which is why the note comes late.
+                    // Delivery only says this once the reset has surely happened; for a reset
+                    // without a time ("October 31", "in 2 days") that is the end of its day,
+                    // which is why the note comes late.
                     "${account.nickname}: ${window.label} has reset" to
                         if (window.resetTimeShown) {
                             "Your ${provider.displayLabel} allowance is back."
                         } else {
-                            "Your ${provider.displayLabel} allowance is back. The screen showed only the reset date, " +
+                            "Your ${provider.displayLabel} allowance is back. The screen didn't show the reset time, " +
                                 "so this note waited until that day was over."
                         }
                 }

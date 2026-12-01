@@ -297,6 +297,7 @@ internal object Screens {
     val demeterWidget = listOf(
         line("9:41", 150, 65),
         line("Demeter", 150, 300),
+        line("+2 more", 800, 300), // hidden accounts, counted on the title line
         line("Work", 150, 350),
         line("42% left", 800, 350),
         line("Resets Tue 11:00 AM", 230, 390),
@@ -305,7 +306,6 @@ internal object Screens {
         line("Reset", 800, 450),
         line("Reset passed · check usage", 260, 490),
         line("as of Nov 24", 780, 490),
-        line("+2 more in Demeter", 220, 540),
     )
 
     /** Every Demeter screen that shows usage numbers, as the Screenshot Inbox might read it. */
@@ -663,10 +663,32 @@ class UsageScreenParserTest {
     }
 
     @Test
-    fun aResetGivenOnlyInDaysSaysNoTimeWasShown() {
+    fun aResetGivenOnlyInDaysIsThatDaysMidnightWithNoTime() {
+        // "in 2 days" names a day, not a moment: stored like a bare date, as that day's local
+        // midnight, never as "now + 48h", whose clock time the screen never gave.
         val days = weeklyRow("Resets in 2 days")
-        assertEquals(now.plus(Duration.ofDays(2)), days.resetAt)
+        assertEquals(Instant.parse("2026-07-15T00:00:00Z"), days.resetAt)
         assertFalse(days.resetTimeShown)
-        assertTrue(weeklyRow("Resets in 1 day 3 hours").resetTimeShown)
+
+        val la = ZoneId.of("America/Los_Angeles")
+        val afternoon = Instant.parse("2026-10-27T22:00:00Z") // Tue Oct 27, 3:00 PM PDT
+        val w = UsageScreenParser.parse(
+            listOf(line("Weekly limit", 190, 320), line("40% used", 800, 320), line("Resets in 2 days", 260, 400)),
+            afternoon,
+            la,
+        ).single()
+        assertEquals(Instant.parse("2026-10-29T07:00:00Z"), w.resetAt) // Thu Oct 29, 00:00 PDT
+        assertFalse(w.resetTimeShown)
+    }
+
+    @Test
+    fun aResetGivenWithHoursKeepsItsExactTime() {
+        val withHours = weeklyRow("Resets in 1 day 3 hours")
+        assertEquals(now.plus(Duration.ofHours(27)), withHours.resetAt)
+        assertTrue(withHours.resetTimeShown)
+        // "0h" still states the hour: this is an exact 48 hours, not a whole-days reading.
+        val zeroHours = weeklyRow("Resets in 2d 0h")
+        assertEquals(now.plus(Duration.ofDays(2)), zeroHours.resetAt)
+        assertTrue(zeroHours.resetTimeShown)
     }
 }
