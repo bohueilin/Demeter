@@ -65,10 +65,13 @@ Demeter (the app) helps you harvest what you're already paying for:
   carrying last week's percentage — and your reminders keep renewing. For Gemini and Muse it
   learns the same rhythm after a few observed weeks. Codex resets are read, never guessed.
 - **📥 Screenshot Inbox (opt-in).** Take a screenshot of any usage page and Demeter notices,
-  reads it on this phone, and updates the right account by itself — with an **Undo**. Anything
-  it isn't sure about waits in **Review** for one tap. Screenshots of anything else leave nothing
-  behind. Reminder notifications and a Quick Settings tile jump straight to the usage page, so a
-  full update is one tap and one screenshot.
+  reads it on this phone, and updates the right account by itself — dated by the screen's own
+  "Updated …" time, and undoable from its notification or from **Recent updates from
+  screenshots** for as long as its reading is still on screen. Anything it isn't sure about waits
+  in **Review** for one tap (only that provider's accounts are offered). Screenshots of anything
+  else — Demeter's own screens included — leave nothing behind but a keyed hash. Reminder
+  notifications and a Quick Settings tile jump straight to the usage page, so a full update is
+  one tap and one screenshot.
 - **💻 Mac bridge (optional).** A small read-only helper on your Mac asks Codex for its own usage
   report and hands Demeter a **signed** snapshot (over USB or Wi-Fi debugging) — exact reset
   times and remaining capacity with no typing at all. It never touches passwords or tokens; see
@@ -77,9 +80,12 @@ Demeter (the app) helps you harvest what you're already paying for:
   **7 days down to 1 hour**, plus an optional **"at reset"** notice when an allowance is back. A
   reminder based on stale data says so ("you had 60% left as of 2d ago") instead of pretending
   it's live. The common leads — **3d / 2d / 1d before** and **at reset** — arm straight from a
-  card's bell, multi-select, no setup screen needed.
+  card's bell, multi-select, no setup screen needed. New weekly and monthly windows get **1 day
+  before + at reset automatically** (a Settings switch; your own rules are never touched). A
+  reset the screen gave only as a day ("resets on October 31") is never announced at midnight.
 - **🏠 Widget.** A home-screen summary of what remains on every account, with absolute reset times
-  so it never shows a countdown that has quietly gone stale.
+  so it never shows a countdown that has quietly gone stale. Every figure carries its age, a
+  passed reset reads **Reset** instead of last cycle's number, and it redraws itself at the reset.
 - **⧉ Compare view.** A stacked two-pane dashboard — Claude on top, ChatGPT below — each with its
   ring, reset and reminder state. Native panes, deliberately **not** embedded web views (see below).
 - **↗ One-tap hand-off.** Jump straight into the official ChatGPT or Claude app (or your browser)
