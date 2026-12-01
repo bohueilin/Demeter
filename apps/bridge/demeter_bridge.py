@@ -7,6 +7,7 @@ uses /usr/bin/openssl (ECDSA P-256, SHA-256).
 """
 import argparse
 import base64
+import contextlib
 import fcntl
 import glob
 import hashlib
@@ -339,7 +340,8 @@ def claude_windows_from_stream(text, observed_at):
         except ValueError:
             continue
         report = _find_key(message, "usage_report")
-        limits = report.get("rate_limits", {}).get("limits") if isinstance(report, dict) else None
+        rate_limits = report.get("rate_limits") if isinstance(report, dict) else None
+        limits = rate_limits.get("limits") if isinstance(rate_limits, dict) else None
         if not isinstance(limits, list):
             continue
         windows = []
@@ -492,22 +494,30 @@ def default_sessions_dir():
 
 
 def collect_codex(config, sessions_dir, timeout=CODEX_TIMEOUT_S):
+    """The session-log fallback runs only when the app-server read fails: a successful read
+    with no windows is fresher than any log and must not be overridden by one."""
     codex = find_tool("codex", config.get("codex_path"))
     if codex is None:
         failure = health("codex", "unavailable", "The Codex CLI is not installed on this Mac.")
     else:
         try:
             result = codex_app_server_read(codex, timeout)
+        except CollectorError as e:
+            failure = health("codex", "error", str(e))
+        except OSError as e:  # str(e) would carry the codex path, and so the user's name
+            failure = health("codex", "error",
+                             f"Codex could not start: {e.strerror or 'unknown error'}.")
+        else:
             windows = codex_windows_from_rate_limits(result, int(time.time()))
             if windows:
                 return windows, [health("codex", "ok")]
-            failure = health("codex", "unavailable", "Codex reported no usage limits for this login.")
-        except (CollectorError, OSError) as e:
-            failure = health("codex", "error", str(e))
+            return [], [health("codex", "unavailable",
+                               "Codex reported no usage limits for this login.")]
     windows = read_rollout(sessions_dir)
     if windows:
         fallback = health("codex-rollout", "ok",
-                          "Read from Codex's newest session log because the app-server read failed.")
+                          "Read from Codex's newest session log because the app-server could "
+                          "not be read.")
     else:
         fallback = health("codex-rollout", "unavailable",
                           "No Codex session log holds a rate-limit reading.")
@@ -705,6 +715,15 @@ def load_state(paths):
     return read_json(paths.state, {}) or {}
 
 
+@contextlib.contextmanager
+def state_lock(paths):
+    """Waits for any run in progress. Every read-modify-write of state.json happens under
+    this lock, so a stale copy can never put back a seq lower than one already signed."""
+    with open(paths.lock, "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 def require_setup(paths):
     config = read_json(paths.config)
     state = load_state(paths)
@@ -725,15 +744,17 @@ def computer_name():
     return "Mac"
 
 
-def deliver_pairing(paths, config, state):
-    os.makedirs(paths.outbox, exist_ok=True)
-    pairing = build_pairing(state["bridge_id"], config["name"], public_key_der(paths.key),
-                            state["created_at"])
-    local = os.path.join(paths.outbox, PAIRING_FILE)
-    write_json(local, pairing)
-    result = deliver(config, [(PAIRING_FILE, local)])
-    state["pairing_delivered"] = result["status"] == "delivered"
-    write_json(paths.state, state)
+def deliver_pairing(paths, config):
+    with state_lock(paths):
+        state = load_state(paths)
+        os.makedirs(paths.outbox, exist_ok=True)
+        pairing = build_pairing(state["bridge_id"], config["name"], public_key_der(paths.key),
+                                state["created_at"])
+        local = os.path.join(paths.outbox, PAIRING_FILE)
+        write_json(local, pairing)
+        result = deliver(config, [(PAIRING_FILE, local)])
+        state["pairing_delivered"] = result["status"] == "delivered"
+        write_json(paths.state, state)
     log(paths, f"pairing file: {result['status']}: {result['detail']}")
     return pairing, result
 
@@ -754,17 +775,7 @@ def cmd_setup(args, paths):
         raise BridgeError("--carrier folder needs --folder PATH.")
     os.makedirs(paths.state_dir, mode=0o700, exist_ok=True)
     os.makedirs(paths.log_dir, exist_ok=True)
-    state = load_state(paths)
     previous = read_json(paths.config, {}) or {}
-    if args.rekey or not os.path.exists(paths.key):
-        generate_key(paths.key)
-        state["created_at"] = int(time.time())
-        state["pairing_delivered"] = False
-        log(paths, "replaced the signing key; re-pair the phone" if args.rekey
-            else "created a signing key")
-    state.setdefault("bridge_id", str(uuid.uuid4()))
-    state.setdefault("seq", 0)
-    state.setdefault("created_at", int(time.time()))
     folder = os.path.abspath(os.path.expanduser(args.folder)) if args.folder else None
     if folder:
         os.makedirs(folder, exist_ok=True)
@@ -779,13 +790,25 @@ def cmd_setup(args, paths):
         "claude_path": find_tool("claude") if args.enable_claude else None,
         "adb_path": find_tool("adb", preferred=[SDK_ADB]) if args.carrier == "adb" else None,
     }
-    write_json(paths.config, config)
-    write_json(paths.state, state)
+    with state_lock(paths):
+        state = load_state(paths)
+        if args.rekey or not os.path.exists(paths.key):
+            generate_key(paths.key)
+            state["created_at"] = int(time.time())
+            state["pairing_delivered"] = False
+            log(paths, "replaced the signing key; re-pair the phone" if args.rekey
+                else "created a signing key")
+        state.setdefault("bridge_id", str(uuid.uuid4()))
+        state.setdefault("seq", 0)
+        state.setdefault("created_at", int(time.time()))
+        write_json(paths.config, config)
+        write_json(paths.state, state)
     log(paths, f"setup: carrier {config['carrier']}, claude {'on' if config['enable_claude'] else 'off'}")
+    pairing, result = deliver_pairing(paths, config)
+    # Last: the agent runs at load, and that run must not race setup's own state writes.
     if not args.no_launchagent:
         install_launchagent(paths)
         log(paths, f"LaunchAgent {LABEL} loaded")
-    pairing, result = deliver_pairing(paths, config, state)
     print(f'Demeter Bridge is set up as "{config["name"]}".')
     print_pairing(pairing, result)
     if args.no_launchagent:
@@ -801,7 +824,7 @@ def cmd_run(args, paths, sessions_dir=None):
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            log(paths, "run skipped: another run is in progress")
+            log(paths, "run skipped: another run, setup or pair is in progress")
             return 0
         state = load_state(paths)
         windows, collectors = collect_all(config, state, paths, sessions_dir)
@@ -838,8 +861,8 @@ def cmd_run(args, paths, sessions_dir=None):
 
 
 def cmd_pair(args, paths):
-    config, state = require_setup(paths)
-    pairing, result = deliver_pairing(paths, config, state)
+    config, _ = require_setup(paths)
+    pairing, result = deliver_pairing(paths, config)
     print(f'Demeter Bridge "{config["name"]}"')
     print_pairing(pairing, result)
     return 0

@@ -236,6 +236,30 @@ class CodexRpcTests(TempCase):
         self.assertEqual([(c["id"], c["status"]) for c in collectors],
                          [("codex", "error"), ("codex-rollout", "ok")])
 
+    def test_codex_that_cannot_start_puts_no_path_in_the_payload(self):
+        # e.g. a codex script whose node interpreter moved away
+        codex = self.path("bin", "codex")
+        os.makedirs(os.path.dirname(codex))
+        with open(codex, "w") as f:
+            f.write("#!/nonexistent/node\n")
+        os.chmod(codex, 0o755)
+        windows, collectors = bridge.collect_codex({"codex_path": codex}, self.path("none"))
+        self.assertEqual(windows, [])
+        self.assertEqual(collectors[0], {"id": "codex", "status": "error",
+                                         "detail": "Codex could not start: No such file or "
+                                                   "directory."})
+        text = json.dumps(collectors)
+        self.assertNotIn(bridge.USER_HOME, text)
+        self.assertNotIn(self.tmp, text)
+
+    def test_a_read_with_no_windows_is_not_overridden_by_an_old_session_log(self):
+        self.env(FAKE_CODEX_RESULT=json.dumps({"rateLimits": {
+            "limitId": "codex", "primary": None, "secondary": None, "planType": "prolite"}}))
+        windows, collectors = bridge.collect_codex({"codex_path": FAKE_CODEX}, self.sessions())
+        self.assertEqual(windows, [])
+        self.assertEqual(collectors, [{"id": "codex", "status": "unavailable",
+                                       "detail": "Codex reported no usage limits for this login."}])
+
     def test_collect_without_codex_or_logs(self):
         with mock.patch.object(bridge, "find_tool", return_value=None):
             windows, collectors = bridge.collect_codex({}, self.path("none"))
@@ -261,6 +285,13 @@ class ClaudeTests(TempCase):
         self.assertEqual({(w["provider"], w["collector"], w["feed"], w["feed_basis"])
                           for w in windows},
                          {("ANTHROPIC", "claude", "claude-usage-report", "documented")})
+
+    def test_malformed_rate_limits_are_skipped_not_fatal(self):
+        for line in ('{"usage_report":{"rate_limits":null}}',
+                     '{"usage_report":{"rate_limits":[1,2]}}',
+                     '{"usage_report":{"rate_limits":{"limits":null}}}',
+                     '{"usage_report":null}', '{"usage_report":"none"}'):
+            self.assertEqual(bridge.claude_windows_from_stream(line, 1), [], line)
 
     def test_no_report_is_unavailable_and_flags_are_exact(self):
         claude_log = self.path("claude.jsonl")
@@ -308,8 +339,15 @@ class CryptoTests(TempCase):
         self.assertEqual(envelope["format"], "demeter.bridge/1")
         body, sig = decode(envelope)
         self.assertEqual(body, payload)
-        self.assertEqual(sig[0], 0x30)  # ASN.1 DER, not raw r||s
-        self.assertTrue(70 <= len(sig) <= 72)
+        # ASN.1 DER SEQUENCE { INTEGER r, INTEGER s }, not raw r||s. Its length varies with the
+        # random nonce: 72 at most, shorter whenever r or s starts with a zero byte.
+        self.assertEqual(sig[0], 0x30)
+        self.assertEqual(sig[1], len(sig) - 2)
+        self.assertEqual(sig[2], 0x02)
+        r_len = sig[3]
+        self.assertEqual(sig[4 + r_len], 0x02)
+        self.assertEqual(6 + r_len + sig[5 + r_len], len(sig))
+        self.assertLessEqual(len(sig), 72)
         self.assertTrue(openssl_verifies(spki, body, sig, self.tmp))
         self.assertFalse(openssl_verifies(spki, body.replace(b'"seq":1', b'"seq":9'), sig,
                                           self.tmp))
@@ -428,14 +466,77 @@ class CommandTests(TempCase):
         code, out = self.bridge("setup", "--no-launchagent", "--name", "Test Mac", *extra)
         self.assertEqual(code, 0)
         paths = bridge.Paths(self.home)
-        config = bridge.read_json(paths.config)
-        config.update(codex_path=FAKE_CODEX, adb_path=FAKE_ADB)
-        bridge.write_json(paths.config, config)
+        self.use_fakes(paths)
         return paths, out
+
+    def use_fakes(self, paths, **more):
+        config = bridge.read_json(paths.config)
+        config.update(codex_path=FAKE_CODEX, adb_path=FAKE_ADB, **more)
+        bridge.write_json(paths.config, config)
 
     def phone_file(self, name):
         with open(os.path.join(self.phone, *PHONE_FOLDER, name)) as f:
             return json.load(f)
+
+    def delivered_payload(self, folder):
+        with open(os.path.join(folder, "demeter-bridge.json")) as f:
+            return json.loads(decode(json.load(f))[0])
+
+    def assert_a_run_meanwhile_never_reuses_a_seq(self, target, *command):
+        """A scheduled run fires while `command` is inside bridge.<target>."""
+        folder = self.path("synced")
+        paths, _ = self.setup_bridge("--carrier", "folder", "--folder", folder)
+        self.assertEqual(self.bridge("run")[0], 0)
+        real, fired = getattr(bridge, target), []
+
+        def scheduled_run_fires(*args, **kwargs):
+            if not fired:
+                fired.append(True)
+                self.bridge("run")
+            return real(*args, **kwargs)
+
+        with mock.patch.object(bridge, target, side_effect=scheduled_run_fires):
+            self.assertEqual(self.bridge(*command)[0], 0)
+        self.assertEqual(fired, [True])
+        self.use_fakes(paths)
+        delivered = self.delivered_payload(folder)["seq"]
+        self.assertEqual(self.bridge("run")[0], 0)
+        self.assertGreater(self.delivered_payload(folder)["seq"], delivered)
+
+    def test_pair_during_a_run_never_rolls_seq_back(self):
+        self.assert_a_run_meanwhile_never_reuses_a_seq("deliver", "pair")
+
+    def test_setup_during_a_run_never_rolls_seq_back(self):
+        self.assert_a_run_meanwhile_never_reuses_a_seq(
+            "generate_key", "setup", "--no-launchagent", "--rekey", "--carrier", "folder",
+            "--folder", self.path("synced"))
+
+    def test_setup_loads_the_launchagent_only_after_its_last_state_write(self):
+        # RunAtLoad starts a run the moment the agent loads.
+        paths = bridge.Paths(self.home)
+        seen = []
+        with mock.patch.object(bridge, "install_launchagent", side_effect=lambda p: seen.append(
+                bridge.read_json(p.state).get("pairing_delivered"))):
+            code, _ = self.bridge("setup", "--name", "Test Mac", "--carrier", "folder",
+                                  "--folder", self.path("synced"))
+        self.assertEqual(code, 0)
+        self.assertEqual(seen, [True])
+        self.assertTrue(bridge.read_json(paths.state)["pairing_delivered"])
+
+    def test_a_malformed_claude_report_does_not_lose_the_codex_window(self):
+        output = self.path("claude-null.jsonl")
+        with open(output, "w") as f:
+            f.write('{"type":"result","usage_report":{"rate_limits":null}}\n')
+        self.env(FAKE_CLAUDE_LOG=self.path("claude.jsonl"), FAKE_CLAUDE_OUTPUT=output)
+        folder = self.path("synced")
+        paths, _ = self.setup_bridge("--carrier", "folder", "--folder", folder, "--enable-claude")
+        self.use_fakes(paths, claude_path=FAKE_CLAUDE)
+        self.assertEqual(self.bridge("run")[0], 0)
+        payload = self.delivered_payload(folder)
+        self.assertEqual([bridge.window_key(w) for w in payload["windows"]],
+                         ["OPENAI/codex/codex/10080"])
+        self.assertIn({"id": "claude", "status": "unavailable", "detail": bridge.NO_CLAUDE_REPORT},
+                      payload["collectors"])
 
     def test_setup_creates_key_state_and_pairing_and_prints_fingerprint(self):
         folder = self.path("synced")
