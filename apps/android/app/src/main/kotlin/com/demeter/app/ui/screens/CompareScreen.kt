@@ -253,7 +253,7 @@ private fun ComparePane(
                             " · projected from ${SHORT_DATE.format(p.lastObservedReset.atZone(ZoneId.systemDefault()))}"
                         }.orEmpty()
                         Text(
-                            "Resets ${TimeFormat.resetLabel(it)}$projected",
+                            "Resets ${TimeFormat.parsedResetLabel(it, primary.resetTimeShown)}$projected",
                             style = MaterialTheme.typography.bodySmall,
                             maxLines = 2,
                         )

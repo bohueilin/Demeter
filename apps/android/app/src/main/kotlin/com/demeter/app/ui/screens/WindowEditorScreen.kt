@@ -95,6 +95,7 @@ fun WindowEditorScreen(
     var resetChoiceIdx by remember { mutableStateOf<Int?>(1) }
     var customResetOverride by remember { mutableStateOf<Instant?>(null) }
     var existingResetAt by remember { mutableStateOf<Instant?>(null) }
+    var existingResetTimeShown by remember { mutableStateOf(true) }
     var pasteText by remember { mutableStateOf("") }
     var recognized by remember { mutableStateOf<List<String>>(emptyList()) }
     var source by remember { mutableStateOf(SourceType.MANUAL) }
@@ -132,6 +133,9 @@ fun WindowEditorScreen(
                     is CapacityState.UnknownLimit -> capacityChoice = CapacityChoice.UNKNOWN
                 }
                 existingResetAt = w.resetAt
+                // Kept with the reset: a date-only "October 31" must stay date-only, or its
+                // midnight would read as the exact reset moment.
+                existingResetTimeShown = w.resetTimeShown
                 resetChoiceIdx = null // keep their existing reset unless they pick a new one
             }
         }
@@ -410,8 +414,9 @@ fun WindowEditorScreen(
                         CapacityChoice.EXHAUSTED -> CapacityState.Exhausted
                     }
                     val finalLabel = label.ifEmpty { defaultLabel(kind) }
-                    // resolve reset: explicit chip > pasted override > (editing) keep existing
-                    val save: (Instant?) -> Unit = { resetAt ->
+                    // resolve reset: explicit chip > pasted override > (editing) keep existing.
+                    // A chip or pasted override is an exact moment; a kept reset keeps its flag.
+                    val save: (Instant?, Boolean) -> Unit = { resetAt, timeShown ->
                         viewModel.recordEvidence(
                             accountId = accountId,
                             windowId = windowId,
@@ -422,13 +427,14 @@ fun WindowEditorScreen(
                             duration = kind.defaultDuration,
                             source = source,
                             note = if (recognized.isNotEmpty()) "Recognized: ${recognized.joinToString(", ")}" else null,
+                            resetTimeShown = timeShown,
                         ) { onDone(accountId) }
                     }
                     when {
-                        resetChoiceIdx != null -> save(resolveReset())
-                        customResetOverride != null -> save(customResetOverride)
-                        windowId != null -> save(existingResetAt)
-                        else -> save(null)
+                        resetChoiceIdx != null -> save(resolveReset(), true)
+                        customResetOverride != null -> save(customResetOverride, true)
+                        windowId != null -> save(existingResetAt, existingResetTimeShown)
+                        else -> save(null, true)
                     }
                 },
                 modifier = Modifier

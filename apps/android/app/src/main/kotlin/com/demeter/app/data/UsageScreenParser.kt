@@ -30,8 +30,8 @@ object UsageScreenParser {
         /** False when the percentage had no "used"/"left"/"remaining" beside it, so "used" was assumed. */
         val saysUsedOrLeft: Boolean = true,
         /**
-         * False when the screen gave no time of day: a date alone ([resetAt] is then local
-         * midnight) or only a number of days ([resetAt] is then that many days after `now`).
+         * False when the screen gave no time of day: a date alone, or only a number of days
+         * ("in 2 days"). [resetAt] is then that day's local midnight.
          */
         val resetTimeShown: Boolean = true,
     )
@@ -337,8 +337,13 @@ object UsageScreenParser {
                 val h = m.groupValues[2].toLongOrNull() ?: 0
                 val mi = m.groupValues[3].toLongOrNull() ?: 0
                 val dur = Duration.ofDays(d).plusHours(h).plusMinutes(mi)
-                // "in 2 days" alone is rounded by the provider: no time of day was shown.
-                if (!dur.isZero) return Reset(now.plus(dur), timeShown = d == 0L || h > 0 || mi > 0)
+                // "in 2 days" alone names a day, not a time: stored like a bare date, as that
+                // day's local midnight, never as now + 48h with a clock time the screen never gave.
+                val wholeDays = d > 0 && m.groupValues[2].isEmpty() && m.groupValues[3].isEmpty()
+                if (wholeDays) {
+                    return Reset(now.atZone(zone).toLocalDate().plusDays(d).atStartOfDay(zone).toInstant(), timeShown = false)
+                }
+                if (!dur.isZero) return Reset(now.plus(dur), timeShown = true)
             }
         }
         val time = timeOf(text)

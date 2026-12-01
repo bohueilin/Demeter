@@ -124,15 +124,33 @@ class UsageWidgetTest {
 
     @Test
     fun rowsFitTheWidgetsHeight() {
-        // Two cells (the default, and the smallest allowed): one row, with room for "+N more".
-        assertEquals(1, UsageWidget.rowsThatFit(heightDp = 110, fontScale = 1f, accounts = 5))
-        assertEquals(1, UsageWidget.rowsThatFit(heightDp = 110, fontScale = 1f, accounts = 1))
+        // Two cells (the default, and the smallest allowed): one full row.
+        assertEquals(UsageWidget.Fit(1, compact = false), UsageWidget.fit(heightDp = 110, fontScale = 1f, accounts = 5))
+        assertEquals(UsageWidget.Fit(1, compact = false), UsageWidget.fit(heightDp = 110, fontScale = 1f, accounts = 1))
         // Taller: as many as fit, fewer when the text is larger.
-        assertEquals(4, UsageWidget.rowsThatFit(heightDp = 250, fontScale = 1f, accounts = 15))
-        assertEquals(3, UsageWidget.rowsThatFit(heightDp = 250, fontScale = 1.3f, accounts = 15))
-        // Everything fits: no "+N more" line to leave room for.
-        assertEquals(3, UsageWidget.rowsThatFit(heightDp = 250, fontScale = 1f, accounts = 3))
-        assertEquals(0, UsageWidget.rowsThatFit(heightDp = 250, fontScale = 1f, accounts = 0))
+        assertEquals(4, UsageWidget.fit(heightDp = 250, fontScale = 1f, accounts = 15).rows)
+        assertEquals(3, UsageWidget.fit(heightDp = 250, fontScale = 1.3f, accounts = 15).rows)
+        assertEquals(3, UsageWidget.fit(heightDp = 250, fontScale = 1f, accounts = 3).rows)
+        assertEquals(0, UsageWidget.fit(heightDp = 250, fontScale = 1f, accounts = 0).rows)
+    }
+
+    @Test
+    fun aShortWidgetAtLargeTextNeverCutsAFiguresAge() {
+        // At 1.3x a full row still fits 110dp once "+N more" no longer needs a line of its own.
+        assertEquals(UsageWidget.Fit(1, compact = false), UsageWidget.fit(heightDp = 110, fontScale = 1.3f, accounts = 3))
+        // At 1.8x and 2x a two-line row (figure over its age) would be cut at the age: the top
+        // account gets a one-line row instead.
+        assertEquals(UsageWidget.Fit(1, compact = true), UsageWidget.fit(heightDp = 110, fontScale = 1.8f, accounts = 3))
+        assertEquals(UsageWidget.Fit(1, compact = true), UsageWidget.fit(heightDp = 117, fontScale = 2f, accounts = 1))
+        assertEquals(UsageWidget.Fit(0, compact = false), UsageWidget.fit(heightDp = 110, fontScale = 2f, accounts = 0))
+    }
+
+    @Test
+    fun aOneLineRowPutsTheAgeBeforeTheFigure() {
+        // A line too narrow for both drops the figure (kept in one piece), never its age.
+        val row = UsageWidget.RowText("42% left", "Resets Thu 11:00 AM", "as of 9:14 AM")
+        assertEquals("as of 9:14 AM · 42%\u00A0left", UsageWidget.compactText(row))
+        assertEquals("—", UsageWidget.compactText(UsageWidget.RowText("—", "No reset time", "")))
     }
 
     @Test
@@ -142,8 +160,8 @@ class UsageWidgetTest {
         val sizes = UsageWidget.heights(minHeightDp = 117, maxHeightDp = 220)
         assertEquals(117, sizes.landscapeDp)
         assertEquals(220, sizes.portraitDp)
-        assertEquals(1, UsageWidget.rowsThatFit(sizes.landscapeDp, fontScale = 1f, accounts = 2))
-        assertEquals(2, UsageWidget.rowsThatFit(sizes.portraitDp, fontScale = 1f, accounts = 2))
+        assertEquals(1, UsageWidget.fit(sizes.landscapeDp, fontScale = 1f, accounts = 2).rows)
+        assertEquals(2, UsageWidget.fit(sizes.portraitDp, fontScale = 1f, accounts = 2).rows)
 
         // No size reported yet: the declared minimum for both.
         assertEquals(UsageWidget.Heights(110, 110), UsageWidget.heights(0, 0))
@@ -151,7 +169,25 @@ class UsageWidgetTest {
     }
 
     @Test
-    fun hiddenAccountsAreCounted() {
-        assertEquals("+2 more in Demeter", UsageWidget.moreLabel(2))
+    fun hiddenAccountsAreCountedOnTheTitleLine() {
+        assertEquals("+2 more", UsageWidget.moreLabel(2))
+    }
+
+    // --- When the widget redraws on its own ---
+
+    @Test
+    fun theWidgetRedrawsWhenTheNextFigureStopsBeingCurrent() {
+        val exact = window("a", resetAt = Instant.parse("2026-10-29T18:00:00Z")) // Thu 11:00 AM PDT
+        // A date-only Wed Oct 28 reset is only surely over when that day ends.
+        val dateOnly = window("b", resetAt = Instant.parse("2026-10-28T07:00:00Z")).copy(resetTimeShown = false)
+        val passed = window("c", resetAt = now.minus(Duration.ofHours(1)))
+        val noReset = window("d", resetAt = null)
+        assertEquals(
+            Instant.parse("2026-10-29T07:00:00Z"), // Thu Oct 29, 00:00 PDT
+            UsageWidget.nextRedraw(listOf(exact, dateOnly, passed, noReset, null), now, la),
+        )
+        assertEquals(exact.resetAt, UsageWidget.nextRedraw(listOf(exact, passed), now, la))
+        // Nothing ahead to wait for: no alarm.
+        assertEquals(null, UsageWidget.nextRedraw(listOf(passed, noReset), now, la))
     }
 }

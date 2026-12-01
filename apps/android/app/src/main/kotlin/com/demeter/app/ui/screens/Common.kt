@@ -76,9 +76,9 @@ fun usageBadge(axis: UsageAxis, window: UsageWindow, now: Instant): AxisBadge {
     return when (axis) {
         UsageAxis.HEALTHY -> AxisBadge("Healthy", colors.healthy, Icons.Filled.Check)
         UsageAxis.USE_SOON -> AxisBadge("Use soon", colors.useSoon, Icons.Filled.Schedule)
-        // Urgent with a reset behind `now` is a date-only reset whose day has begun.
+        // A date-only reset counts in days ("today", "tomorrow"), as the card's subtitle does.
         UsageAxis.URGENT -> AxisBadge(
-            "Use it — resets ${window.resetAt?.let { if (it.isAfter(now)) TimeFormat.untilPhrase(it, now) else "today" } ?: "soon"}",
+            "Use it — resets ${window.resetAt?.let { TimeFormat.untilReset(it, window.resetTimeShown, now) } ?: "soon"}",
             colors.urgent,
             Icons.Filled.PriorityHigh,
         )
@@ -147,8 +147,8 @@ fun ringPercent(window: UsageWindow, now: Instant): Int? {
  * The value a card leads with. Unknown limits lead with the reset countdown, never a fake %,
  * and a passed reset never shows last cycle's figure as if it still applied.
  */
-fun primaryMetric(window: UsageWindow, now: Instant): Pair<String, String> {
-    if (resetPassed(window, now)) return "Reset" to "passed"
+fun primaryMetric(window: UsageWindow, now: Instant, zone: ZoneId = ZoneId.systemDefault()): Pair<String, String> {
+    if (window.resetHasPassed(now, zone)) return "Reset" to "passed"
     return when (val cap = window.capacity) {
         is com.demeter.domain.model.CapacityState.Known ->
             "${cap.remainingPercent}%" to "left"
@@ -160,8 +160,9 @@ fun primaryMetric(window: UsageWindow, now: Instant): Pair<String, String> {
             val resetAt = window.resetAt
             when {
                 resetAt == null -> "—" to "until reset"
-                // A date-only reset whose day has begun: there is no countdown to show.
-                !resetAt.isAfter(now) -> "Today" to "resets"
+                // A date-only reset has no countdown, only its day: "Tomorrow" / "resets".
+                !window.resetTimeShown ->
+                    TimeFormat.untilReset(resetAt, false, now, zone).replaceFirstChar { it.uppercase() } to "resets"
                 else -> TimeFormat.untilPhrase(resetAt, now).removePrefix("in ") to "until reset"
             }
         }

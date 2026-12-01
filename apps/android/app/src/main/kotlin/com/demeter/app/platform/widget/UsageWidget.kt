@@ -1,5 +1,6 @@
 package com.demeter.app.platform.widget
 
+import android.app.AlarmManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
@@ -55,6 +56,9 @@ object UsageWidget {
     /** The declared minHeight, for launchers that haven't reported a size yet. */
     private const val DEFAULT_HEIGHT_DP = 110
 
+    /** How late a redraw at a reset may land: the shortest window Android allows without an exact-alarm grant. */
+    private val REDRAW_WINDOW: Duration = Duration.ofMinutes(10)
+
     fun refresh(context: Context) {
         val app = context.applicationContext as DemeterApp
         app.appScope.launch { runCatching { render(app) } }
@@ -63,12 +67,16 @@ object UsageWidget {
     private suspend fun render(app: DemeterApp) {
         val manager = AppWidgetManager.getInstance(app)
         val ids = manager.getAppWidgetIds(ComponentName(app, UsageWidgetProvider::class.java))
-        if (ids.isEmpty()) return
+        if (ids.isEmpty()) {
+            scheduleRedraw(app, ids, null)
+            return
+        }
         val repo = app.container.repository
         val now = Instant.now()
         val zone = ZoneId.systemDefault()
         val windows = repo.windowStatesOnce().map { it.at(now) }.groupBy { it.accountId }
         val accounts = byNeed(repo.accounts().first(), windows, now)
+        val headline = accounts.associate { it.id to headlineWindow(windows[it.id].orEmpty()) }
         val open = PendingIntent.getActivity(
             app,
             0,
@@ -77,21 +85,28 @@ object UsageWidget {
         )
 
         fun views(heightDp: Int): RemoteViews {
-            val shown = rowsThatFit(heightDp, app.resources.configuration.fontScale, accounts.size)
+            val fit = fit(heightDp, app.resources.configuration.fontScale, accounts.size)
             val views = RemoteViews(app.packageName, R.layout.widget_usage)
             views.setViewVisibility(R.id.w_empty, if (accounts.isEmpty()) View.VISIBLE else View.GONE)
             // The host may re-apply onto the existing views, so clear the previous rows first.
             views.removeAllViews(R.id.w_rows)
-            accounts.take(shown).forEach { account ->
-                val text = describe(account, headlineWindow(windows[account.id].orEmpty()), now, zone)
-                val row = RemoteViews(app.packageName, R.layout.widget_usage_row)
+            accounts.take(fit.rows).forEach { account ->
+                val text = describe(account, headline[account.id], now, zone)
+                val row = if (fit.compact) {
+                    RemoteViews(app.packageName, R.layout.widget_usage_row_compact).apply {
+                        setTextViewText(R.id.w_value, compactText(text))
+                    }
+                } else {
+                    RemoteViews(app.packageName, R.layout.widget_usage_row).apply {
+                        setTextViewText(R.id.w_value, text.value)
+                        setTextViewText(R.id.w_reset, text.reset)
+                        setTextViewText(R.id.w_age, text.age)
+                    }
+                }
                 row.setTextViewText(R.id.w_name, account.nickname)
-                row.setTextViewText(R.id.w_value, text.value)
-                row.setTextViewText(R.id.w_reset, text.reset)
-                row.setTextViewText(R.id.w_age, text.age)
                 views.addView(R.id.w_rows, row)
             }
-            val hidden = accounts.size - shown
+            val hidden = accounts.size - fit.rows
             views.setViewVisibility(R.id.w_more, if (hidden > 0) View.VISIBLE else View.GONE)
             views.setTextViewText(R.id.w_more, moreLabel(hidden))
             views.setOnClickPendingIntent(R.id.w_root, open)
@@ -108,6 +123,38 @@ object UsageWidget {
             )
             manager.updateAppWidget(id, RemoteViews(views(sizes.landscapeDp), views(sizes.portraitDp)))
         }
+        scheduleRedraw(app, ids, nextRedraw(headline.values, now, zone))
+    }
+
+    /**
+     * When a figure on the widget next stops being current: the earliest reset still ahead
+     * (for a date-only reset, the end of its day). Every account counts, since a reset also
+     * changes which accounts come first.
+     */
+    internal fun nextRedraw(headlines: Collection<UsageWindow?>, now: Instant, zone: ZoneId): Instant? =
+        headlines.mapNotNull { it?.resetCertainBy(zone) }.filter { it.isAfter(now) }.minOrNull()
+
+    /**
+     * Redraws the widget at [at] whether or not a reminder fires then: a window with no rule,
+     * or no "at reset" lead, would otherwise show last cycle's figure until the next periodic
+     * update. Inexact and non-waking, so no exact-alarm permission is needed and a sleeping
+     * phone is not woken: the redraw lands when the screen next comes on.
+     */
+    private fun scheduleRedraw(context: Context, ids: IntArray, at: Instant?) {
+        val alarms = context.getSystemService(AlarmManager::class.java)
+        val redraw = PendingIntent.getBroadcast(
+            context,
+            0,
+            Intent(context, UsageWidgetProvider::class.java)
+                .setAction(AppWidgetManager.ACTION_APPWIDGET_UPDATE)
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        if (at == null) {
+            alarms.cancel(redraw)
+        } else {
+            alarms.setWindow(AlarmManager.RTC, at.toEpochMilli(), REDRAW_WINDOW.toMillis(), redraw)
+        }
     }
 
     internal data class Heights(val landscapeDp: Int, val portraitDp: Int)
@@ -122,7 +169,8 @@ object UsageWidget {
         return Heights(landscape, maxHeightDp.takeIf { it > 0 } ?: landscape)
     }
 
-    internal fun moreLabel(hidden: Int) = "+$hidden more in Demeter"
+    /** Sits on the title line beside "Demeter", so it is never the line a short widget cuts off. */
+    internal fun moreLabel(hidden: Int) = "+$hidden more"
 
     /**
      * Capacity about to be lost first, then accounts with a live figure (healthy, then used up),
@@ -155,21 +203,32 @@ object UsageWidget {
         )
     }
 
+    /** How many account rows to show, and whether they are the one-line [compact] form. */
+    internal data class Fit(val rows: Int, val compact: Boolean)
+
     /**
-     * How many account rows fit in [heightDp] without clipping, leaving room for the
-     * "+N more" line when some accounts don't fit. Always at least one when there is one.
-     * Heights follow widget_usage*.xml: a text line takes about 1.33 × its sp size.
+     * How many full account rows fit in [heightDp] without clipping; "+N more" shares the
+     * title line, so it needs no room of its own. When not even one full row fits (a short
+     * widget at a large font scale), the age under the figure would be the part cut off, so
+     * the top account gets a one-line row instead (see [compactText]). Two one-line rows are
+     * taller than one full row, so there is only ever one. Heights follow widget_usage*.xml:
+     * a text line takes about 1.33 × its sp size.
      */
-    internal fun rowsThatFit(heightDp: Int, fontScale: Float, accounts: Int): Int {
+    internal fun fit(heightDp: Int, fontScale: Float, accounts: Int): Fit {
         val line = 1.33f * fontScale
-        val padding = 24f // 12dp top and bottom
-        val title = 12 * line
+        val space = heightDp - (24 + 12 * line) // 12dp padding top and bottom, then the title line
         val row = 6 + (16 + 12) * line // value over age: the taller side of a row
-        val more = 4 + 12 * line
-        var n = accounts
-        while (n > 1 && padding + title + n * row + (if (n < accounts) more else 0f) > heightDp) n--
-        return n
+        val rows = (space / row).toInt().coerceIn(0, accounts)
+        return if (rows == 0 && accounts > 0) Fit(1, compact = true) else Fit(rows, compact = false)
     }
+
+    /**
+     * A one-line row's figure and age, in one text so neither can be clipped apart: the age
+     * first and the figure kept in one piece (no-break spaces), so a line too narrow for
+     * both drops the whole figure and never shows it without its age.
+     */
+    internal fun compactText(row: RowText): String =
+        if (row.age.isEmpty()) row.value else "${row.age} · ${row.value.replace(' ', '\u00A0')}"
 
     internal fun describe(account: MonitoredAccount, w: UsageWindow?, now: Instant, zone: ZoneId): RowText {
         if (w == null) return RowText("—", "${account.provider.displayLabel} · no usage recorded yet", "")

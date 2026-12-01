@@ -278,10 +278,12 @@ class ScreenImporterTest {
         val roughly = Screens.perplexity.map {
             if (it.text.startsWith("Resets")) line("Resets in 2 days", 260, 600) else it
         }
-        assertEquals(
-            "The screen only said roughly when Weekly limit resets.",
-            reasonFor(roughly, "2026-11-30T17:00:00Z", ZoneId.of("America/New_York")),
-        )
+        val c = analyze(roughly, "2026-11-30T17:00:00Z", ZoneId.of("America/New_York"))!!
+        assertEquals("The screen only said roughly when Weekly limit resets.", c.needsReviewBecause)
+        // What Review offers is the day alone, at its local midnight: no clock time is made up.
+        val w = c.windows.single()
+        assertEquals(Instant.parse("2026-12-02T05:00:00Z"), w.resetAt) // Wed Dec 2, 00:00 EST
+        assertFalse(w.resetTimeShown)
     }
 
     @Test

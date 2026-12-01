@@ -1,6 +1,7 @@
 package com.demeter.app
 
 import com.demeter.app.platform.TimeFormat
+import com.demeter.app.ui.screens.primaryMetric
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -37,6 +38,29 @@ class TimeFormatTest {
         // A shown time keeps the exact countdown.
         assertEquals(TimeFormat.untilPhrase(oct31, at("2026-10-30T23:30-07:00[America/Los_Angeles]")),
             TimeFormat.untilReset(oct31, timeShown = true, now = at("2026-10-30T23:30-07:00[America/Los_Angeles]"), zone = zone))
+    }
+
+    @Test
+    fun `a ring for a day-only reset names the day, never a countdown to midnight`() {
+        val zone = java.time.ZoneId.of("America/Los_Angeles")
+        val at = { iso: String -> java.time.ZonedDateTime.parse(iso).toInstant() }
+        val oct31 = java.time.LocalDate.of(2026, 10, 31).atStartOfDay(zone).toInstant()
+        val window = com.demeter.domain.model.UsageWindow(
+            id = "w", accountId = "a", label = "Weekly limit",
+            kind = com.demeter.domain.model.WindowKind.WEEKLY,
+            capacity = com.demeter.domain.model.CapacityState.UnknownLimit("not observed this cycle"),
+            resetAt = oct31, windowDuration = null, observedAt = at("2026-10-24T09:00-07:00[America/Los_Angeles]"),
+            source = com.demeter.domain.model.SourceType.SCREENSHOT,
+            confirmation = com.demeter.domain.model.ConfirmationState.UNREVIEWED,
+            resetTimeShown = false,
+        )
+        val evening = at("2026-10-30T19:00-07:00[America/Los_Angeles]")
+        assertEquals("Tomorrow" to "resets", primaryMetric(window, evening, zone))
+        assertEquals("In 2 days" to "resets", primaryMetric(window, at("2026-10-29T12:00-07:00[America/Los_Angeles]"), zone))
+        assertEquals("Today" to "resets", primaryMetric(window, at("2026-10-31T09:00-07:00[America/Los_Angeles]"), zone))
+        assertEquals("Reset" to "passed", primaryMetric(window, at("2026-11-01T08:00-08:00[America/Los_Angeles]"), zone))
+        // A reset with a shown time keeps its exact countdown.
+        assertEquals("5h" to "until reset", primaryMetric(window.copy(resetTimeShown = true), evening, zone))
     }
 
     @Test
