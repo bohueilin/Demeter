@@ -28,26 +28,34 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.demeter.app.data.DemeterRepository.ReviewOutcome
 import com.demeter.app.data.ImportCodec
 import com.demeter.app.data.MAX_ACCOUNTS_PER_PROVIDER
 import com.demeter.app.data.PendingImportEntity
+import com.demeter.app.platform.NotificationHelper
 import com.demeter.app.platform.TimeFormat
 import com.demeter.app.ui.DemeterViewModel
 import com.demeter.domain.model.MonitoredAccount
 import com.demeter.domain.model.Provider
+import kotlinx.coroutines.launch
 import java.time.Instant
 
 /**
@@ -59,8 +67,29 @@ fun ReviewScreen(viewModel: DemeterViewModel, onBack: () -> Unit) {
     val pending by viewModel.repo.pendingImports().collectAsStateWithLifecycle(initialValue = emptyList())
     val accounts by viewModel.repo.accounts().collectAsStateWithLifecycle(initialValue = emptyList())
     val now by nowTicker()
+    val context = LocalContext.current
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    // Review is open: the "needs a quick look" notification has done its job.
+    LaunchedEffect(Unit) { NotificationHelper.cancelNeedsReview(context) }
+
+    // A card that disappears reads as "applied", so say so when nothing was.
+    fun report(outcome: ReviewOutcome, provider: Provider? = null) {
+        val message = when (outcome) {
+            is ReviewOutcome.NothingNewer -> {
+                val name = accounts.firstOrNull { it.id == outcome.accountId }?.nickname ?: "That account"
+                "Nothing changed — $name already has newer numbers than this screenshot."
+            }
+            ReviewOutcome.AccountLimit ->
+                provider?.let { "You already track $MAX_ACCOUNTS_PER_PROVIDER ${it.displayLabel} accounts." } ?: return
+            else -> return
+        }
+        scope.launch { snackbar.showSnackbar(message) }
+    }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 title = { Text("Review screenshots") },
@@ -95,8 +124,10 @@ fun ReviewScreen(viewModel: DemeterViewModel, onBack: () -> Unit) {
                         item = item,
                         accounts = accounts,
                         now = now,
-                        onApply = { accountId -> viewModel.applyPending(item.id, accountId) },
-                        onApplyNew = { provider -> viewModel.applyPendingAsNewAccount(item.id, provider) },
+                        onApply = { accountId -> viewModel.applyPending(item.id, accountId) { report(it) } },
+                        onApplyNew = { provider ->
+                            viewModel.applyPendingAsNewAccount(item.id, provider) { report(it, provider) }
+                        },
                         onDiscard = { viewModel.discardPending(item.id) },
                         modifier = Modifier.animateItem(),
                     )
@@ -187,7 +218,8 @@ private fun PendingCard(
                 Button(onClick = { chosen?.let(onApply) }, enabled = chosen != null && windows.isNotEmpty()) {
                     Text("Apply")
                 }
-                if (guess != null && accounts.count { it.provider == guess } < MAX_ACCOUNTS_PER_PROVIDER) {
+                // Nothing read means nothing to put in a new account; Discard is the only way on.
+                if (guess != null && windows.isNotEmpty() && accounts.count { it.provider == guess } < MAX_ACCOUNTS_PER_PROVIDER) {
                     TextButton(onClick = { onApplyNew(guess) }) { Text("Add as new ${guess.displayLabel} account") }
                 }
                 TextButton(onClick = onDiscard) { Text("Discard") }

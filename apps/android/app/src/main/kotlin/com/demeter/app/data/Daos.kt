@@ -183,11 +183,28 @@ interface InboxDao {
     @Query("DELETE FROM pending_imports WHERE id = :id")
     suspend fun deletePending(id: String)
 
+    /** Takes a waiting screenshot out of Review; 0 means someone else already did. */
+    @Query("DELETE FROM pending_imports WHERE id = :id")
+    suspend fun claimPending(id: String): Int
+
+    @Query("SELECT COUNT(*) FROM pending_imports")
+    suspend fun pendingCount(): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertImportRecord(record: ImportRecordEntity)
 
     @Query("SELECT * FROM import_records WHERE importId = :importId")
     suspend fun importRecord(importId: String): ImportRecordEntity?
+
+    /** The evidence rows of every import already undone, one comma-separated list per import. */
+    @Query("SELECT evidenceRowIdsCsv FROM import_records WHERE undone = 1")
+    suspend fun undoneEvidenceRowIds(): List<String>
+
+    @Query("SELECT importId FROM import_records WHERE accountId = :accountId")
+    suspend fun importIdsForAccount(accountId: String): List<String>
+
+    @Query("DELETE FROM import_records WHERE accountId = :accountId")
+    suspend fun deleteImportRecordsForAccount(accountId: String)
 }
 
 @Dao

@@ -1,5 +1,6 @@
 package com.demeter.app.data
 
+import androidx.room.withTransaction
 import com.demeter.app.platform.TimeFormat
 import com.demeter.domain.model.CadencePolicy
 import com.demeter.domain.model.CapacityState
@@ -94,12 +95,19 @@ class DemeterRepository(
         return id
     }
 
-    suspend fun deleteAccount(id: String) {
+    /**
+     * Returns the ids of the account's automatic imports, now deleted too, so their Undo
+     * notifications can be cleared: their summaries are part of the account's history.
+     */
+    suspend fun deleteAccount(id: String): List<String> {
         db.accountDao().delete(id)
         db.evidenceDao().deleteForAccount(id)
         db.reminderDao().deleteRulesForAccount(id)
         db.bridgeDao().deleteLinksForAccount(id)
+        val importIds = db.inboxDao().importIdsForAccount(id)
+        db.inboxDao().deleteImportRecordsForAccount(id)
         logEvent(id, null, "account_deleted", "Account and its local history were deleted.")
+        return importIds
     }
 
     // ---- evidence (append-only) ----
@@ -270,26 +278,45 @@ class DemeterRepository(
     /**
      * Reverts an automatic import without rewriting history: each window it touched gets a
      * new row restoring the evidence that was current before (or a tombstone if the import
-     * created the window). Returns false if it was already undone or does not exist.
+     * created the window) — but only while the import's reading is still the window's
+     * latest. A window that newer evidence has replaced since is left alone, so a late tap
+     * on an old notification never brings back an older reading (see [ImportEvidence.undoRow]).
+     * Returns false if it was already undone, does not exist, or its account is gone.
      */
-    suspend fun undoImport(importId: String): Boolean {
+    suspend fun undoImport(importId: String): Boolean = db.withTransaction {
         val inbox = db.inboxDao()
-        val record = inbox.importRecord(importId) ?: return false
-        if (record.undone) return false
-        val rowIds = record.evidenceRowIdsCsv.split(',').mapNotNull { it.trim().toLongOrNull() }
+        val record = inbox.importRecord(importId)
+        if (record == null || record.undone || db.accountDao().account(record.accountId) == null) {
+            return@withTransaction false
+        }
+        val undoneRowIds = inbox.undoneEvidenceRowIds().flatMap(ImportEvidence::rowIds).toSet()
+        val rowIds = ImportEvidence.rowIds(record.evidenceRowIdsCsv)
+        val takenBack = rowIds.toMutableSet()
+        var restored = 0
+        var kept = 0
         for (rowId in rowIds) {
             val imported = db.evidenceDao().byRowId(rowId) ?: continue
-            val before = db.evidenceDao().previousFor(imported.windowId, rowId)
-            val restore = if (before != null && !before.deleted) {
-                before.copy(rowId = 0, note = "Restored — automatic import undone")
+            val rows = db.evidenceDao().historyForAccount(imported.accountId).first()
+                .filter { it.windowId == imported.windowId }
+            takenBack += ImportEvidence.copiesOf(rows, rowId)
+            val restore = ImportEvidence.undoRow(rows, rowId, undoneRowIds)
+            if (restore == null) {
+                kept++
             } else {
-                imported.copy(rowId = 0, deleted = true, note = "Removed — automatic import undone")
+                db.evidenceDao().insert(restore)
+                restored++
             }
-            db.evidenceDao().insert(restore)
         }
-        inbox.upsertImportRecord(record.copy(undone = true))
-        logEvent(record.accountId, null, "import_undone", "Automatic import undone: ${record.summary}.")
-        return true
+        // Listing the copies too keeps this reading out of every window's reset history.
+        inbox.upsertImportRecord(record.copy(undone = true, evidenceRowIdsCsv = takenBack.sorted().joinToString(",")))
+        val message = when {
+            kept == 0 -> "Automatic import undone: ${record.summary}."
+            restored == 0 -> "Automatic import undone: ${record.summary}. Nothing on screen changed — newer numbers had already replaced it."
+            else -> "Automatic import partly undone: ${record.summary}. " +
+                "$kept window${if (kept == 1) "" else "s"} kept the newer numbers recorded since."
+        }
+        logEvent(record.accountId, null, "import_undone", message)
+        true
     }
 
     suspend fun deleteWindow(accountId: String, windowId: String) {
@@ -323,6 +350,64 @@ class DemeterRepository(
 
     suspend fun discardPending(id: String) = db.inboxDao().deletePending(id)
 
+    /** What applying a screenshot from Review did. */
+    sealed interface ReviewOutcome {
+        data class Applied(val record: ImportRecordEntity) : ReviewOutcome
+
+        /** Every window already had newer evidence: the screenshot left Review with nothing changed. */
+        data class NothingNewer(val accountId: String) : ReviewOutcome
+
+        /** The provider already has as many accounts as Demeter tracks; the screenshot still waits. */
+        data object AccountLimit : ReviewOutcome
+
+        /** Already applied or discarded (a second tap), or nothing was read to apply. */
+        data object Gone : ReviewOutcome
+    }
+
+    /** Applies a screenshot waiting in Review to [accountId], as confirmed evidence. */
+    suspend fun applyReviewed(pendingId: String, accountId: String): ReviewOutcome =
+        applyReviewed(pendingId) { accountId }
+
+    /** Applies a screenshot waiting in Review to a new account for [provider]. */
+    suspend fun applyReviewedAsNewAccount(pendingId: String, provider: Provider): ReviewOutcome =
+        applyReviewed(pendingId) {
+            if (canAddAccount(provider)) addAccount(provider, provider.displayLabel) else null
+        }
+
+    /**
+     * Claiming the waiting screenshot and writing its evidence happen in one transaction: a
+     * double tap applies it once (the second finds it gone), and an apply cut short leaves it
+     * waiting instead of half-applied.
+     *
+     * @param account the account to apply to, or null when none may be added.
+     */
+    private suspend fun applyReviewed(pendingId: String, account: suspend () -> String?): ReviewOutcome =
+        db.withTransaction {
+            val inbox = db.inboxDao()
+            val pending = inbox.pendingById(pendingId) ?: return@withTransaction ReviewOutcome.Gone
+            val windows = ImportCodec.decode(pending.windowsJson)
+            // Review only offers Discard for these; never create an account with nothing to put in it.
+            if (windows.isEmpty()) return@withTransaction ReviewOutcome.Gone
+            val accountId = account() ?: return@withTransaction ReviewOutcome.AccountLimit
+            if (inbox.claimPending(pendingId) == 0) return@withTransaction ReviewOutcome.Gone
+            val record = applyImport(
+                accountId = accountId,
+                windows = windows,
+                capturedAt = Instant.ofEpochSecond(pending.capturedAtEpochSec),
+                source = SourceType.SCREENSHOT,
+                confirmation = ConfirmationState.INDIVIDUALLY_CONFIRMED,
+            )
+            if (record != null) {
+                ReviewOutcome.Applied(record)
+            } else {
+                logEvent(
+                    accountId, null, "import_skipped_newer",
+                    "A screenshot from Review changed nothing: this account already had newer numbers.",
+                )
+                ReviewOutcome.NothingNewer(accountId)
+            }
+        }
+
     /**
      * Applies parsed usage windows to [accountId] as evidence observed at [capturedAt].
      * Windows match existing ones by label; anything new becomes a new window. A window
@@ -348,6 +433,8 @@ class DemeterRepository(
                 w.remainingPercent != null -> CapacityState.Known(w.remainingPercent)
                 else -> CapacityState.UnknownLimit()
             }
+            // The same reading again (one screenshot saved twice, or applied once already) adds nothing.
+            if (match != null && ImportEvidence.isRepeat(match, capturedAt, capacity, w.resetAt)) continue
             val (_, rowId) = recordEvidenceRow(
                 accountId = accountId,
                 windowId = match?.id,

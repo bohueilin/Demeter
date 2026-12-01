@@ -222,8 +222,9 @@ class ScreenImporterTest {
 
     @Test
     fun aSentenceInAChatGoesToReview() {
+        // The reason is stored while the screenshot waits, so it never quotes the sentence.
         assertEquals(
-            "Couldn't tell whether \"My Max plan shows Current session\" is a usage row.",
+            "A row label looked like a sentence or a number, not a usage row.",
             reasonFor(Screens.claudeChat, "2026-11-30T17:00:00Z"),
         )
     }

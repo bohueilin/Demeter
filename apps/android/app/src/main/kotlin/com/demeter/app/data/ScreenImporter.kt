@@ -4,6 +4,7 @@ import com.demeter.app.platform.OcrLine
 import com.demeter.domain.model.Provider
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDateTime
 import java.time.ZoneId
 
 /**
@@ -23,11 +24,64 @@ object ScreenImporter {
     )
 
     private val UPDATED = Regex("""^\s*(?:last\s+)?updated\b""", RegexOption.IGNORE_CASE)
+    // At most four digits: no real screen is 10,000 days old, and a bigger number would
+    // overflow the date arithmetic. Anything longer reads as an age Demeter couldn't tell.
     private val SCREEN_AGE = Regex(
-        """^\s*(?:last\s+)?updated\s+(?:just now|(\d+)\s*(m|mins?|minutes?|h|hrs?|hours?|d|days?)\s+ago)\b""",
+        """^\s*(?:last\s+)?updated\s+(?:just now|(\d{1,4})\s*(m|mins?|minutes?|h|hrs?|hours?|d|days?)\s+ago)\b""",
         RegexOption.IGNORE_CASE,
     )
     private val DAYS_ONLY = Regex("""\bin\s+\d+\s*(?:days?|d)\b""", RegexOption.IGNORE_CASE)
+    // How a provider words a reset line: "Resets Tue 10:59 AM", "Expires 8/11", "You haven't used Fable yet".
+    private val RESET_PHRASE = Regex("""^(?:resets?|full reset|expires?|you\s+haven.?t\s+used)\b""", RegexOption.IGNORE_CASE)
+    private const val MAX_RESET_PHRASE_WORDS = 6
+    private const val MAX_LABEL_DIGITS = 3
+    // "Screenshot_20261130-101500_Chrome.png", "Screenshot_2026-11-30-10-15-00-123_com.android.chrome.jpg"
+    private val NAME_TIME = Regex("""(\d{4})-?(\d{2})-?(\d{2})[-_ ](\d{2})-?(\d{2})-?(\d{2})""")
+    // Saving a screenshot, or cropping it straight from the preview, takes moments; a file saved
+    // over later than this was edited after the fact.
+    private val EDIT_SLACK: Duration = Duration.ofMinutes(5)
+
+    /** When a screenshot was taken, and whether its file was saved over well after that. */
+    data class Capture(val at: Instant, val changedLater: Boolean)
+
+    /**
+     * A screenshot's name records when it was taken; its modified time moves whenever an editor
+     * saves over it. Dating the numbers from an edit would count "Resets in 58 min" from the
+     * edit and present last cycle's figure as current, so the name's time wins, then the
+     * earliest modified time Demeter has seen for the file.
+     *
+     * @param firstSeenModifiedMs the modified time recorded when Demeter last read this file, if it did.
+     */
+    fun captureOf(name: String, lastModifiedMs: Long, firstSeenModifiedMs: Long?, zone: ZoneId): Capture {
+        val modified = Instant.ofEpochMilli(lastModifiedMs)
+        val named = NAME_TIME.find(name)?.destructured?.let { (y, mo, d, h, mi, s) ->
+            runCatching {
+                LocalDateTime.of(y.toInt(), mo.toInt(), d.toInt(), h.toInt(), mi.toInt(), s.toInt()).atZone(zone).toInstant()
+            }.getOrNull()
+        }
+        val at = named ?: Instant.ofEpochMilli(minOf(lastModifiedMs, firstSeenModifiedMs ?: lastModifiedMs))
+        return Capture(at, changedLater = Duration.between(at, modified).abs() > EDIT_SLACK)
+    }
+
+    /**
+     * What may be kept while a screenshot waits in Review: parsed values, never a line of
+     * someone's chat or document. A row whose label reads like a sentence is dropped, and a
+     * reset line is kept only when it reads like one.
+     */
+    fun forReview(windows: List<UsageScreenParser.ParsedWindow>): List<UsageScreenParser.ParsedWindow> =
+        windows.filter { isRowLabel(it.label) }.map { it.copy(resetText = it.resetText?.takeIf(::isResetPhrase)) }
+
+    // Real row labels are a few words; a longer one is a sentence, e.g. in a chat. Their numbers
+    // are short too ("Opus 4.5", "Full reset · Aug 11"); more digits than that are a card,
+    // account or phone number from someone else's screen.
+    private fun isRowLabel(label: String) =
+        label.split(' ').count { word -> word.any(Char::isLetter) } <= 4 &&
+            label.count(Char::isDigit) <= MAX_LABEL_DIGITS
+
+    private fun isResetPhrase(text: String): Boolean {
+        val t = text.trim()
+        return RESET_PHRASE.containsMatchIn(t) && t.split(Regex("""\s+""")).size <= MAX_RESET_PHRASE_WORDS
+    }
 
     /**
      * Null when the screenshot is not a usage screen: nothing should be kept for it.
@@ -69,16 +123,15 @@ object ScreenImporter {
             return "This looks like ${provider.displayLabel}, but not clearly enough to apply on its own."
         }
         if (windows.isEmpty()) return "Couldn't read any usage rows on this screen."
+        // Checked before any reason names a row: the reason is stored while the screenshot
+        // waits in Review, so it must never quote a sentence from the screen.
+        if (!windows.all { isRowLabel(it.label) }) return "A row label looked like a sentence or a number, not a usage row."
         windows.groupBy { it.label.lowercase() }.values.firstOrNull { it.size > 1 }
             ?.let { return "Two rows are both called ${it.first().label}." }
 
         for (w in windows) {
             if (w.usedPercent == null && !w.exhausted) return "No percentage shown for ${w.label}."
             if (!w.saysUsedOrLeft) return "Couldn't tell whether the ${w.usedPercent}% for ${w.label} is used or left."
-            // Real row labels are a few words; a longer one is a sentence, e.g. in a chat.
-            if (w.label.split(' ').count { word -> word.any(Char::isLetter) } > 4) {
-                return "Couldn't tell whether \"${w.label}\" is a usage row."
-            }
             val reset = w.resetAt
             if (reset == null) {
                 // "You haven't used Fable yet" has no reset to read; "Resets Thu 3:0O PM" does.
