@@ -114,6 +114,13 @@ class ScreenClassifierTest {
     fun codexScreenIsClearlyOpenAi() = assertClearly(Provider.OPENAI, Screens.codex)
 
     @Test
+    fun anAsOfLineOnAProvidersOwnUsageScreenIsStillRead() {
+        // The widget's age line names Demeter only when no app's own usage wording is on screen.
+        assertClearly(Provider.OPENAI, Screens.codex + line("as of 2:00 PM", 400, 300))
+        assertClearly(Provider.PERPLEXITY, Screens.perplexity + line("As of Nov 30", 400, 260))
+    }
+
+    @Test
     fun anotherAppsOwnWordsMakeItLow() {
         val r = ScreenClassifier.classify(Screens.claude + line("ChatGPT", 200, 1000))
         assertEquals(Provider.ANTHROPIC, r.provider) // still the best guess

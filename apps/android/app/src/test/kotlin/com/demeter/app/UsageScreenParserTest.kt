@@ -308,10 +308,27 @@ internal object Screens {
         line("as of Nov 24", 780, 490),
     )
 
+    // A narrow widget: the title is cut to "Deme…" and the nickname is the app's name.
+    val demeterWidgetTitleCut = listOf(
+        line("Deme…", 120, 300),
+        line("Claude", 150, 350),
+        line("42% left", 800, 350),
+        line("Resets Tue 11:00 AM", 230, 390),
+        line("as of 9:14 AM", 780, 390),
+    )
+
+    // The widget's one-line rows, age before the figure, with no title in the screenshot at all.
+    val demeterWidgetCompact = listOf(
+        line("ChatGPT", 150, 350),
+        line("as of Nov 24 · 42% left", 700, 350),
+        line("Resets Thu 3:50 PM", 230, 390),
+    )
+
     /** Every Demeter screen that shows usage numbers, as the Screenshot Inbox might read it. */
     val demeterOwn = listOf(
         demeterImport, demeterAccount, demeterToday, demeterReview, demeterReviewRowsOnly,
         demeterReviewRowsMangled, demeterCompare, demeterCapture, demeterWidget,
+        demeterWidgetTitleCut, demeterWidgetCompact,
     )
 
     // Codex's usage page (chatgpt.com/codex/settings/usage): a 5-hour window above the weekly one.

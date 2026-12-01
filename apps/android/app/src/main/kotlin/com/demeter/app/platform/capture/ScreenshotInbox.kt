@@ -94,6 +94,42 @@ object ScreenshotInbox {
         return db.inboxDao().ledgerEntry(source, key)
     }
 
+    /** The one-time ledger tidy: rows to move to their current key (legacy → current), and rows to drop. */
+    internal data class LedgerTidy(val rekey: Map<String, String>, val drop: Set<String>)
+
+    /**
+     * A 2.0.0 row moves to [ledgerKey] only when its file is listed again, so a row for a file
+     * deleted since keeps the reversible [legacyLedgerKey] for good. Neither form says which it
+     * is, so the rule goes by the folder: after one full listing, every listed file's legacy row
+     * moves to its current key, and every row that then matches no listed file is dropped. A
+     * scan only ever looks a row up by a listed file, so no row it could use is dropped, and no
+     * row under the reversible hash is left.
+     *
+     * @param key the current key of a listed file's id ([ledgerKey]).
+     */
+    internal fun tidyPlan(rowKeys: Set<String>, listedIds: List<String>, key: (String) -> String): LedgerTidy {
+        val current = HashSet<String>()
+        val rekey = HashMap<String, String>()
+        for (id in listedIds) {
+            val k = key(id)
+            current += k
+            val legacy = legacyLedgerKey(id)
+            // A file with both rows keeps its current one; the legacy duplicate is dropped below.
+            if (legacy in rowKeys && k !in rowKeys) rekey[legacy] = k
+        }
+        return LedgerTidy(rekey, rowKeys.filterTo(HashSet()) { it !in current && it !in rekey })
+    }
+
+    private suspend fun tidyLedger(db: DemeterDb, children: List<FolderGrants.Child>) {
+        val inbox = db.inboxDao()
+        val plan = tidyPlan(inbox.ledgerKeys(SOURCE).toSet(), children.map { it.documentId }) { ledgerKey(it) }
+        if (plan.rekey.isEmpty() && plan.drop.isEmpty()) return
+        db.withTransaction {
+            plan.rekey.forEach { (legacy, key) -> inbox.rekeyLedger(SOURCE, legacy, key) }
+            plan.drop.forEach { inbox.deleteLedgerRow(SOURCE, it) }
+        }
+    }
+
     /**
      * The HMAC secret, derived once per process from a Keystore key whose material never
      * leaves the Keystore. Deriving it once keeps a pass over hundreds of files from making
@@ -130,6 +166,12 @@ object ScreenshotInbox {
         val repo = app.container.repository
         val db = app.container.db
         val inbox = db.inboxDao()
+        // Once, on a listing with files in it: an empty one may be storage not yet mounted,
+        // and would drop every row, so already-read screenshots would be read again.
+        if (!settings.screenshotLedgerTidied && children.isNotEmpty()) {
+            tidyLedger(db, children)
+            settings.screenshotLedgerTidied = true
+        }
         val zone = ZoneId.systemDefault()
         val fresh = mutableListOf<Pair<FolderGrants.Child, InboxLedgerEntity?>>()
         for (child in children) {

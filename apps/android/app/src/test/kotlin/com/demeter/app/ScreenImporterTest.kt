@@ -137,6 +137,18 @@ class ScreenImporterTest {
         )
     }
 
+    @Test
+    fun aFiveHourResetTimeThePageHadAlreadyPassedGoesToReview() {
+        // A Codex tab left open: at 4:00 PM it still says "Resets 3:50 PM". A time alone rolls to
+        // tomorrow, almost a day off for a 5-hour window, so its 62% is last cycle's figure.
+        assertEquals(
+            "The reset for 5 hour usage limit is further off than a session window allows.",
+            reasonFor(Screens.codex, "2026-11-30T16:00:00Z"),
+        )
+        // The same page while its reset is still ahead applies on its own.
+        assertNull(reasonFor(Screens.codex, "2026-11-30T15:45:00Z"))
+    }
+
     // --- Usage screens a person should look at first ---
 
     @Test

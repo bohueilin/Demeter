@@ -179,6 +179,12 @@ interface InboxDao {
     @Query("SELECT * FROM inbox_ledger WHERE source = :source AND documentId = :documentId")
     suspend fun ledgerEntry(source: String, documentId: String): InboxLedgerEntity?
 
+    @Query("SELECT documentId FROM inbox_ledger WHERE source = :source")
+    suspend fun ledgerKeys(source: String): List<String>
+
+    @Query("DELETE FROM inbox_ledger WHERE source = :source AND documentId = :documentId")
+    suspend fun deleteLedgerRow(source: String, documentId: String)
+
     @Query("SELECT COUNT(*) FROM inbox_ledger WHERE source = :source AND outcome = 'IMPORTED' AND processedAtEpochSec >= :sinceEpochSec")
     fun importedSince(source: String, sinceEpochSec: Long): Flow<Int>
 
