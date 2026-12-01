@@ -1,5 +1,6 @@
 package com.demeter.app
 
+import com.demeter.app.platform.TimeFormat
 import com.demeter.app.platform.widget.UsageWidget
 import com.demeter.domain.model.CadenceBasis
 import com.demeter.domain.model.CapacityState
@@ -54,6 +55,15 @@ class UsageWidgetTest {
 
         val farOff = Instant.parse("2026-11-12T08:00:00Z") // Nov 12 midnight PST
         assertEquals("Resets Nov 12", UsageWidget.describe(account("a"), window("a", resetAt = farOff), now, la).reset)
+    }
+
+    @Test
+    fun aDateOnlyResetFollowsTheAppsRule() {
+        // TimeFormat.resetLabel treats any reset within midnight's minute as date-only; the
+        // widget must not show "12:00 AM" for the same reset the app shows as a bare date.
+        val justAfterMidnight = Instant.parse("2026-10-31T07:00:30Z") // Sat Oct 31, 00:00:30 PDT
+        assertFalse(TimeFormat.resetLabel(justAfterMidnight, la).contains(":"))
+        assertEquals("Resets Sat", UsageWidget.describe(account("a"), window("a", resetAt = justAfterMidnight), now, la).reset)
     }
 
     @Test
@@ -122,6 +132,21 @@ class UsageWidgetTest {
         // Everything fits: no "+N more" line to leave room for.
         assertEquals(3, UsageWidget.rowsThatFit(heightDp = 250, fontScale = 1f, accounts = 3))
         assertEquals(0, UsageWidget.rowsThatFit(heightDp = 250, fontScale = 1f, accounts = 0))
+    }
+
+    @Test
+    fun eachOrientationGetsTheRowsItsOwnHeightHolds() {
+        // A 4x2 widget on a typical phone: 117dp tall in landscape (the reported minimum),
+        // 220dp in portrait (the reported maximum). Portrait must not be held to landscape's rows.
+        val sizes = UsageWidget.heights(minHeightDp = 117, maxHeightDp = 220)
+        assertEquals(117, sizes.landscapeDp)
+        assertEquals(220, sizes.portraitDp)
+        assertEquals(1, UsageWidget.rowsThatFit(sizes.landscapeDp, fontScale = 1f, accounts = 2))
+        assertEquals(2, UsageWidget.rowsThatFit(sizes.portraitDp, fontScale = 1f, accounts = 2))
+
+        // No size reported yet: the declared minimum for both.
+        assertEquals(UsageWidget.Heights(110, 110), UsageWidget.heights(0, 0))
+        assertEquals(UsageWidget.Heights(117, 117), UsageWidget.heights(117, 0))
     }
 
     @Test

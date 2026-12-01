@@ -22,7 +22,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.time.Duration
 import java.time.Instant
-import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
@@ -77,14 +76,8 @@ object UsageWidget {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
-        // Each widget may be a different size. The minimum height is the landscape one, so
-        // rows chosen by it fit in both orientations.
-        for (id in ids) {
-            val heightDp = manager.getAppWidgetOptions(id)
-                .getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
-                .takeIf { it > 0 } ?: DEFAULT_HEIGHT_DP
+        fun views(heightDp: Int): RemoteViews {
             val shown = rowsThatFit(heightDp, app.resources.configuration.fontScale, accounts.size)
-
             val views = RemoteViews(app.packageName, R.layout.widget_usage)
             views.setViewVisibility(R.id.w_empty, if (accounts.isEmpty()) View.VISIBLE else View.GONE)
             // The host may re-apply onto the existing views, so clear the previous rows first.
@@ -102,8 +95,31 @@ object UsageWidget {
             views.setViewVisibility(R.id.w_more, if (hidden > 0) View.VISIBLE else View.GONE)
             views.setTextViewText(R.id.w_more, moreLabel(hidden))
             views.setOnClickPendingIntent(R.id.w_root, open)
-            manager.updateAppWidget(id, views)
+            return views
         }
+
+        // Each widget may be a different size, and each orientation gets the rows its own
+        // height holds; the launcher shows whichever matches the screen.
+        for (id in ids) {
+            val options = manager.getAppWidgetOptions(id)
+            val sizes = heights(
+                options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT),
+                options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT),
+            )
+            manager.updateAppWidget(id, RemoteViews(views(sizes.landscapeDp), views(sizes.portraitDp)))
+        }
+    }
+
+    internal data class Heights(val landscapeDp: Int, val portraitDp: Int)
+
+    /**
+     * The widget's height in each orientation. Android reports the landscape height as the
+     * minimum and the portrait height as the maximum (a 4x2 widget is often about 117dp and
+     * 220dp), so holding portrait to the minimum would hide accounts that fit.
+     */
+    internal fun heights(minHeightDp: Int, maxHeightDp: Int): Heights {
+        val landscape = minHeightDp.takeIf { it > 0 } ?: DEFAULT_HEIGHT_DP
+        return Heights(landscape, maxHeightDp.takeIf { it > 0 } ?: landscape)
     }
 
     internal fun moreLabel(hidden: Int) = "+$hidden more in Demeter"
@@ -172,9 +188,9 @@ object UsageWidget {
             resetPassed -> "Reset passed · check usage"
             else -> {
                 val local = reset.atZone(zone)
-                // A screen that gave only a date is stored as local midnight; like
-                // TimeFormat.resetLabel, show the day alone rather than a made-up 12:00 AM.
-                val dateOnly = local.toLocalTime() == LocalTime.MIDNIGHT
+                // A screen that gave only a date is stored as local midnight; by the same
+                // rule as TimeFormat.resetLabel, show the day alone rather than a made-up 12:00 AM.
+                val dateOnly = local.hour == 0 && local.minute == 0
                 val soon = Duration.between(now, reset) < Duration.ofDays(6)
                 "Resets " + when {
                     soon && dateOnly -> DAY.format(local)

@@ -260,6 +260,12 @@ internal object Screens {
         line("Fable only 100% left · You haven't used Fable yet", 480, 550),
     )
 
+    // The same rows when OCR also loses the small "·" between figure and reset, or reads it as "-".
+    val demeterReviewRowsMangled = listOf(
+        line("Current session 16% left resets Nov 30, 2026 5:58 PM", 520, 470),
+        line("All models 76% left - resets Dec 1, 2026 10:59 AM", 500, 510),
+    )
+
     val demeterCompare = listOf(
         line("Compare", 200, 150),
         line("Work", 250, 300),
@@ -305,7 +311,7 @@ internal object Screens {
     /** Every Demeter screen that shows usage numbers, as the Screenshot Inbox might read it. */
     val demeterOwn = listOf(
         demeterImport, demeterAccount, demeterToday, demeterReview, demeterReviewRowsOnly,
-        demeterCompare, demeterCapture, demeterWidget,
+        demeterReviewRowsMangled, demeterCompare, demeterCapture, demeterWidget,
     )
 
     // Codex's usage page (chatgpt.com/codex/settings/usage): a 5-hour window above the weekly one.
