@@ -1,11 +1,14 @@
 package com.demeter.domain
 
+import com.demeter.domain.model.CadenceBasis
+import com.demeter.domain.model.CadenceKind
 import com.demeter.domain.model.CapacityState
 import com.demeter.domain.model.ConfirmationState
 import com.demeter.domain.model.ResetCadence
 import com.demeter.domain.model.SourceType
 import com.demeter.domain.model.UsageWindow
 import com.demeter.domain.model.WindowKind
+import com.demeter.domain.reminder.AT_RESET_LEAD_MINUTES
 import com.demeter.domain.reminder.DeliveryDecision
 import com.demeter.domain.reminder.EvidencePolicy
 import com.demeter.domain.reminder.ReminderIntent
@@ -155,5 +158,266 @@ class ReminderPolicyTest {
         val passed = window(resetAt = now.minusSeconds(60))
         val d = ReminderPolicy.evaluateAtDelivery(rule(), passed, ResetCadence.UNKNOWN, passed.resetAt!!, 60, now)
         assertEquals("reset_passed", (d as DeliveryDecision.Suppress).reasonCode)
+    }
+
+    // ---- reset schedule engine: projected cycles and at-reset notices ----
+
+    private val week: Duration = Duration.ofDays(7)
+    private val claudeWeekly = ResetCadence(CadenceKind.FIXED_ANCHOR, week, CadenceBasis.VENDOR_DOCUMENTED)
+
+    private fun weekly(
+        capacity: CapacityState = CapacityState.Known(60),
+        resetAt: Instant,
+        observedAt: Instant,
+    ) = UsageWindow(
+        id = "win1", accountId = "acct1", label = "Weekly",
+        kind = WindowKind.WEEKLY, capacity = capacity, resetAt = resetAt,
+        windowDuration = week, observedAt = observedAt,
+        source = SourceType.SCREENSHOT, confirmation = ConfirmationState.UNREVIEWED,
+    )
+
+    private fun suppressReason(d: DeliveryDecision) = (d as DeliveryDecision.Suppress).reasonCode
+
+    @Test
+    fun `at-reset lead plans a trigger exactly at the reset`() {
+        val w = window()
+        val triggers = ReminderPolicy.desiredTriggers(rule(leads = listOf(60, AT_RESET_LEAD_MINUTES)), w, ResetCadence.UNKNOWN, now, zone)
+        assertEquals(listOf(60, AT_RESET_LEAD_MINUTES), triggers.map { it.leadMinutes })
+        val atReset = triggers[1]
+        assertEquals(w.resetAt, atReset.triggerAt)
+        assertNull(atReset.shiftedFrom)
+        assertEquals("demeter:acct1:win1:${w.resetAt!!.epochSecond}:0", atReset.logicalId)
+    }
+
+    @Test
+    fun `at-reset notice in quiet hours waits for the quiet end while warnings keep the floor`() {
+        // Reset 05:00 EDT; quiet hours 22:00-07:00.
+        val reset = Instant.parse("2026-07-13T09:00:00Z")
+        val r = rule(leads = listOf(60, AT_RESET_LEAD_MINUTES), quietStart = 22 * 60, quietEnd = 7 * 60)
+        val triggers = ReminderPolicy.desiredTriggers(r, window(resetAt = reset), ResetCadence.UNKNOWN, now, zone)
+        assertEquals(2, triggers.size)
+        // The 1h warning (04:00) cannot wait for 07:00 — it fires at the 15-minute floor, 04:45.
+        assertEquals(Instant.parse("2026-07-13T08:45:00Z"), triggers[0].triggerAt)
+        assertEquals(Instant.parse("2026-07-13T08:00:00Z"), triggers[0].shiftedFrom)
+        // The at-reset notice is informational: it simply waits for 07:00, after the reset.
+        assertEquals(Instant.parse("2026-07-13T11:00:00Z"), triggers[1].triggerAt)
+        assertEquals(reset, triggers[1].shiftedFrom)
+        assertEquals(reset, triggers[1].resetAt)
+    }
+
+    @Test
+    fun `an at-reset notice held by quiet hours stays desired after its reset passes`() {
+        // Reset 05:00 EDT; quiet hours 22:00-07:00; reconciling at 06:00 EDT must not cancel the 07:00 notice.
+        val reset = Instant.parse("2026-07-13T09:00:00Z")
+        val sixAm = Instant.parse("2026-07-13T10:00:00Z")
+        val r = rule(leads = listOf(60, AT_RESET_LEAD_MINUTES), quietStart = 22 * 60, quietEnd = 7 * 60)
+        val held = "demeter:acct1:win1:${reset.epochSecond}:0"
+
+        val recorded = ReminderPolicy.desiredTriggers(r, window(resetAt = reset), ResetCadence.UNKNOWN, sixAm, zone)
+        assertEquals(listOf(held), recorded.map { it.logicalId })
+        assertEquals(Instant.parse("2026-07-13T11:00:00Z"), recorded[0].triggerAt)
+        assertEquals(reset, recorded[0].shiftedFrom)
+        assertEquals(reset, recorded[0].resetAt)
+
+        // A projectable cadence keeps the held notice alongside next week's schedule.
+        val w = weekly(resetAt = reset, observedAt = reset.minus(Duration.ofDays(2)))
+        val next = reset.plus(week)
+        val projected = ReminderPolicy.desiredTriggers(r, w, claudeWeekly, sixAm, zone)
+        assertEquals(
+            listOf(held, "demeter:acct1:win1:${next.epochSecond}:60", "demeter:acct1:win1:${next.epochSecond}:0"),
+            projected.map { it.logicalId },
+        )
+        assertEquals(Instant.parse("2026-07-13T11:00:00Z"), projected[0].triggerAt)
+
+        // The same reset projected from last week's reading is held the same way.
+        val lastWeek = weekly(resetAt = reset.minus(week), observedAt = reset.minus(Duration.ofDays(9)))
+        assertEquals(held, ReminderPolicy.desiredTriggers(r, lastWeek, claudeWeekly, sixAm, zone)[0].logicalId)
+    }
+
+    @Test
+    fun `a passed reset plans nothing unless quiet hours still hold its at-reset notice`() {
+        val reset = Instant.parse("2026-07-13T09:00:00Z") // 05:00 EDT
+        val sixAm = Instant.parse("2026-07-13T10:00:00Z")
+        // No quiet hours: the notice was due at the reset, so a later reconcile must not fire it late.
+        assertTrue(
+            ReminderPolicy.desiredTriggers(rule(leads = listOf(AT_RESET_LEAD_MINUTES)), window(resetAt = reset), ResetCadence.UNKNOWN, sixAm, zone)
+                .isEmpty(),
+        )
+        // Warnings for a passed reset are never planned, even in quiet hours.
+        assertTrue(
+            ReminderPolicy.desiredTriggers(rule(leads = listOf(60), quietStart = 22 * 60, quietEnd = 7 * 60), window(resetAt = reset), ResetCadence.UNKNOWN, sixAm, zone)
+                .isEmpty(),
+        )
+        // Once the quiet end passes, the held notice is no longer desired.
+        val r = rule(leads = listOf(AT_RESET_LEAD_MINUTES), quietStart = 22 * 60, quietEnd = 7 * 60)
+        assertTrue(ReminderPolicy.desiredTriggers(r, window(resetAt = reset), ResetCadence.UNKNOWN, Instant.parse("2026-07-13T11:00:01Z"), zone).isEmpty())
+        // Quiet hours that would hold it past twelve hours drop it after the reset, too.
+        val long = rule(leads = listOf(AT_RESET_LEAD_MINUTES), quietStart = 19 * 60, quietEnd = 8 * 60)
+        val evening = Instant.parse("2026-07-12T23:00:00Z") // 19:00 EDT; quiet ends 13 hours later
+        assertTrue(ReminderPolicy.desiredTriggers(long, window(resetAt = evening), ResetCadence.UNKNOWN, evening.plus(Duration.ofHours(1)), zone).isEmpty())
+    }
+
+    @Test
+    fun `an at-reset notice that quiet hours would hold past twelve hours is not planned`() {
+        val r = rule(leads = listOf(AT_RESET_LEAD_MINUTES), quietStart = 19 * 60, quietEnd = 8 * 60)
+        // Reset 19:00 EDT; quiet ends 08:00 the next day, 13 hours later — delivery would call it too late.
+        val early = window(resetAt = Instant.parse("2026-07-12T23:00:00Z"))
+        assertTrue(ReminderPolicy.desiredTriggers(r, early, ResetCadence.UNKNOWN, now, zone).isEmpty())
+        // Reset 20:00 EDT; 08:00 is exactly 12 hours later, still on time.
+        val onTime = window(resetAt = Instant.parse("2026-07-13T00:00:00Z"))
+        val triggers = ReminderPolicy.desiredTriggers(r, onTime, ResetCadence.UNKNOWN, now, zone)
+        assertEquals(listOf(Instant.parse("2026-07-13T12:00:00Z")), triggers.map { it.triggerAt })
+    }
+
+    @Test
+    fun `triggers renew on the projected cycle once a fixed weekly reset passes`() {
+        val last = now.minus(Duration.ofHours(1))
+        val w = weekly(resetAt = last, observedAt = now.minus(Duration.ofDays(3)))
+        val next = last.plus(week)
+        val triggers = ReminderPolicy.desiredTriggers(rule(leads = listOf(24 * 60, AT_RESET_LEAD_MINUTES)), w, claudeWeekly, now, zone)
+        assertEquals(listOf(next.minus(Duration.ofDays(1)), next), triggers.map { it.triggerAt })
+        assertTrue(triggers.all { it.resetAt == next })
+        assertEquals("demeter:acct1:win1:${next.epochSecond}:0", triggers[1].logicalId)
+        // Without a projectable cadence a passed reset plans nothing.
+        assertTrue(ReminderPolicy.desiredTriggers(rule(), w, ResetCadence.UNKNOWN, now, zone).isEmpty())
+    }
+
+    @Test
+    fun `no triggers once projection has run out`() {
+        val w = weekly(resetAt = now.minus(week.multipliedBy(8)), observedAt = now.minus(Duration.ofDays(60)))
+        assertTrue(ReminderPolicy.desiredTriggers(rule(leads = listOf(60, AT_RESET_LEAD_MINUTES)), w, claudeWeekly, now, zone).isEmpty())
+    }
+
+    @Test
+    fun `at-reset notice delivers when the reset arrives as recorded`() {
+        val w = window()
+        val d = ReminderPolicy.evaluateAtDelivery(rule(), w, ResetCadence.UNKNOWN, w.resetAt!!, AT_RESET_LEAD_MINUTES, w.resetAt!!.plusSeconds(30))
+        val deliver = d as DeliveryDecision.Deliver
+        assertEquals(ReminderIntent.RESET_HAPPENED, deliver.intent)
+        assertEquals(w.observedAt, deliver.asOf)
+        assertNull(deliver.remainingPercent)
+    }
+
+    @Test
+    fun `at-reset notice ignores the finished cycle's capacity`() {
+        val finished = listOf(
+            window(capacity = CapacityState.Exhausted),
+            window(capacity = CapacityState.Known(5)),
+            window(capacity = CapacityState.UnknownLimit()),
+        )
+        for (w in finished) {
+            val d = ReminderPolicy.evaluateAtDelivery(rule(), w, ResetCadence.UNKNOWN, w.resetAt!!, AT_RESET_LEAD_MINUTES, w.resetAt!!)
+            assertEquals(w.capacity.toString(), ReminderIntent.RESET_HAPPENED, (d as DeliveryDecision.Deliver).intent)
+        }
+    }
+
+    @Test
+    fun `disabled at-reset rule is suppressed`() {
+        val w = window()
+        val d = ReminderPolicy.evaluateAtDelivery(rule(enabled = false), w, ResetCadence.UNKNOWN, w.resetAt!!, AT_RESET_LEAD_MINUTES, w.resetAt!!)
+        assertEquals("rule_disabled", suppressReason(d))
+    }
+
+    @Test
+    fun `at-reset notice delivers on a projected cycle`() {
+        val last = now.minus(Duration.ofDays(2))
+        val w = weekly(resetAt = last, observedAt = last.minus(Duration.ofDays(1)))
+        val next = last.plus(week)
+        val d = ReminderPolicy.evaluateAtDelivery(rule(), w, claudeWeekly, next, AT_RESET_LEAD_MINUTES, next.plusSeconds(60))
+        val deliver = d as DeliveryDecision.Deliver
+        assertEquals(ReminderIntent.RESET_HAPPENED, deliver.intent)
+        assertEquals(w.observedAt, deliver.asOf)
+        assertNull(deliver.remainingPercent)
+    }
+
+    @Test
+    fun `at-reset notice more than twelve hours late is suppressed`() {
+        val w = window()
+        val reset = w.resetAt!!
+        val limit = reset.plus(Duration.ofHours(12))
+        val atLimit = ReminderPolicy.evaluateAtDelivery(rule(), w, ResetCadence.UNKNOWN, reset, AT_RESET_LEAD_MINUTES, limit)
+        assertEquals(ReminderIntent.RESET_HAPPENED, (atLimit as DeliveryDecision.Deliver).intent)
+
+        val late = ReminderPolicy.evaluateAtDelivery(rule(), w, ResetCadence.UNKNOWN, reset, AT_RESET_LEAD_MINUTES, limit.plusSeconds(1))
+        val suppress = late as DeliveryDecision.Suppress
+        assertEquals("too_late", suppress.reasonCode)
+        assertEquals("The reset happened more than 12 hours ago, so a late notice would be noise.", suppress.reason)
+    }
+
+    @Test
+    fun `at-reset notice is suppressed when evidence taken before the reset moved it`() {
+        val expected = now.plus(Duration.ofHours(8))
+        val moved = window(resetAt = expected.plus(Duration.ofHours(1))) // observed 10 min before `now`
+        val d = ReminderPolicy.evaluateAtDelivery(rule(), moved, ResetCadence.UNKNOWN, expected, AT_RESET_LEAD_MINUTES, expected.plusSeconds(60))
+        assertEquals("reset_changed", suppressReason(d))
+    }
+
+    @Test
+    fun `at-reset notice delivers when evidence after the reset already shows the next period`() {
+        val expected = now.minus(Duration.ofMinutes(30))
+        val fresh = window(
+            capacity = CapacityState.Known(100),
+            resetAt = expected.plus(Duration.ofHours(5)),
+            observedAt = expected.plus(Duration.ofMinutes(20)),
+        )
+        val d = ReminderPolicy.evaluateAtDelivery(rule(), fresh, ResetCadence.UNKNOWN, expected, AT_RESET_LEAD_MINUTES, now)
+        val deliver = d as DeliveryDecision.Deliver
+        assertEquals(ReminderIntent.RESET_HAPPENED, deliver.intent)
+        assertEquals(fresh.observedAt, deliver.asOf)
+        assertNull(deliver.remainingPercent)
+
+        // A reading within ten minutes of the expected reset is the same reset re-read, not a new period.
+        val reread = window(resetAt = expected.plus(Duration.ofMinutes(5)), observedAt = expected.plus(Duration.ofMinutes(1)))
+        assertEquals(
+            "reset_changed",
+            suppressReason(ReminderPolicy.evaluateAtDelivery(rule(), reread, ResetCadence.UNKNOWN, expected, AT_RESET_LEAD_MINUTES, now)),
+        )
+    }
+
+    @Test
+    fun `projected cycle delivers a check-usage reminder regardless of opt-in and threshold`() {
+        val last = now.minus(Duration.ofDays(2))
+        // 5% left last cycle — below threshold — must not leak into the new cycle.
+        val w = weekly(capacity = CapacityState.Known(5), resetAt = last, observedAt = last.minus(Duration.ofDays(1)))
+        val next = last.plus(week)
+        val rules = listOf(
+            rule(),
+            rule(policy = EvidencePolicy.CURRENT_ONLY, threshold = 50),
+        )
+        for (r in rules) {
+            val d = ReminderPolicy.evaluateAtDelivery(r, w, claudeWeekly, next, 60, next.minus(Duration.ofHours(1)))
+            val deliver = d as DeliveryDecision.Deliver
+            assertEquals(ReminderIntent.CHECK_USAGE, deliver.intent)
+            assertNull(deliver.remainingPercent)
+            assertEquals(w.observedAt, deliver.asOf)
+        }
+    }
+
+    @Test
+    fun `a warning delivered after its reset passed says so, even when the cycle rolled on`() {
+        val last = now.minus(Duration.ofDays(2))
+        val w = weekly(resetAt = last, observedAt = last.minus(Duration.ofDays(1)))
+        // Scheduled for the observed reset, delivered after it.
+        assertEquals("reset_passed", suppressReason(ReminderPolicy.evaluateAtDelivery(rule(), w, claudeWeekly, last, 60, now)))
+        // Scheduled for a projected reset, delivered after it.
+        val next = last.plus(week)
+        assertEquals(
+            "reset_passed",
+            suppressReason(ReminderPolicy.evaluateAtDelivery(rule(), w, claudeWeekly, next, 60, next.plusSeconds(300))),
+        )
+        // Scheduled for a time the evidence no longer projects.
+        assertEquals(
+            "reset_changed",
+            suppressReason(ReminderPolicy.evaluateAtDelivery(rule(), w, claudeWeekly, next.plus(Duration.ofHours(2)), 60, now)),
+        )
+    }
+
+    @Test
+    fun `a projectable cadence keeps the allowance logic while the observed reset is ahead`() {
+        val w = weekly(resetAt = now.plus(Duration.ofHours(8)), observedAt = now.minus(Duration.ofMinutes(10)))
+        val d = ReminderPolicy.evaluateAtDelivery(rule(), w, claudeWeekly, w.resetAt!!, 60, now)
+        val deliver = d as DeliveryDecision.Deliver
+        assertEquals(ReminderIntent.ALLOWANCE, deliver.intent)
+        assertEquals(60, deliver.remainingPercent)
     }
 }

@@ -3,6 +3,7 @@ package com.demeter.domain.reminder
 import com.demeter.domain.model.CapacityState
 import com.demeter.domain.model.CyclePolicy
 import com.demeter.domain.model.FreshnessPolicy
+import com.demeter.domain.model.RESET_TOLERANCE
 import com.demeter.domain.model.ResetCadence
 import com.demeter.domain.model.UsageWindow
 import java.time.Duration
@@ -19,13 +20,23 @@ object ReminderPolicy {
 
     private val QUIET_FLOOR_BEFORE_RESET: Duration = Duration.ofMinutes(15)
 
+    /** An at-reset notice later than this after the reset is noise, not news. */
+    private val AT_RESET_NOTICE_LIMIT: Duration = Duration.ofHours(12)
+
+    private val RESET_CHANGED = DeliveryDecision.Suppress(
+        "reset_changed",
+        "The reset time changed after this reminder was scheduled.",
+    )
+
     fun logicalId(accountId: String, windowId: String, resetAt: Instant, leadMinutes: Int): String =
         "demeter:$accountId:$windowId:${resetAt.epochSecond}:$leadMinutes"
 
     /**
      * The full set of triggers that should exist right now for one rule + window.
      * Deterministic: same inputs, same logical IDs. A moved reset time mints new
-     * logical IDs, which naturally orphans (cancels) the old schedule.
+     * logical IDs, which naturally orphans (cancels) the old schedule. Plans against the
+     * current cycle, so a projected reset renews the rule every cycle. An at-reset notice
+     * that quiet hours hold past its reset stays desired until it fires.
      */
     fun desiredTriggers(
         rule: ReminderRule,
@@ -35,14 +46,30 @@ object ReminderPolicy {
         zone: ZoneId,
     ): List<PlannedTrigger> {
         if (!rule.enabled) return emptyList()
-        val resetAt = CyclePolicy.current(window, cadence, now).resetAt ?: return emptyList()
-        if (!resetAt.isAfter(now)) return emptyList()
+        val upcoming = CyclePolicy.current(window, cadence, now).resetAt?.takeIf { it.isAfter(now) }
+        val justPassed = CyclePolicy.current(window, cadence, now.minus(AT_RESET_NOTICE_LIMIT)).resetAt
+            ?.takeIf { !it.isAfter(now) && AT_RESET_LEAD_MINUTES in rule.leadMinutes }
+        return justPassed?.let { plan(rule, it, listOf(AT_RESET_LEAD_MINUTES), now, zone) }.orEmpty() +
+            upcoming?.let { plan(rule, it, rule.leadMinutes, now, zone) }.orEmpty()
+    }
 
-        return rule.leadMinutes.mapNotNull { lead ->
+    private fun plan(
+        rule: ReminderRule,
+        resetAt: Instant,
+        leads: List<Int>,
+        now: Instant,
+        zone: ZoneId,
+    ): List<PlannedTrigger> =
+        leads.mapNotNull { lead ->
             val nominal = resetAt.minus(Duration.ofMinutes(lead.toLong()))
-            if (!nominal.isAfter(now)) return@mapNotNull null
-            val (effective, shifted) = applyQuietHours(nominal, resetAt, rule, zone)
+            // A passed at-reset time survives only if quiet hours moved it after now (checked below).
+            if (lead != AT_RESET_LEAD_MINUTES && !nominal.isAfter(now)) return@mapNotNull null
+            val (effective, shifted) = applyQuietHours(nominal, resetAt, lead, rule, zone)
             if (!effective.isAfter(now)) return@mapNotNull null
+            // Long quiet hours can hold an at-reset notice past the point delivery would drop it.
+            if (lead == AT_RESET_LEAD_MINUTES && effective.isAfter(resetAt.plus(AT_RESET_NOTICE_LIMIT))) {
+                return@mapNotNull null
+            }
             PlannedTrigger(
                 logicalId = logicalId(rule.accountId, rule.windowId, resetAt, lead),
                 ruleId = rule.id,
@@ -54,16 +81,17 @@ object ReminderPolicy {
                 shiftedFrom = if (shifted) nominal else null,
             )
         }
-    }
 
     /**
      * Quiet-hours shift: a trigger inside the quiet window moves to the quiet end,
      * but never to (or past) the 15-minutes-before-reset floor. If shifting would
-     * cross the floor, the trigger fires at the floor instead.
+     * cross the floor, the trigger fires at the floor instead. An at-reset notice is
+     * informational, so it simply waits for the quiet end.
      */
     private fun applyQuietHours(
         nominal: Instant,
         resetAt: Instant,
+        lead: Int,
         rule: ReminderRule,
         zone: ZoneId,
     ): Pair<Instant, Boolean> {
@@ -80,8 +108,9 @@ object ReminderPolicy {
 
         val endToday = local.toLocalDate().atTime(LocalTime.ofSecondOfDay(end * 60L)).atZone(zone)
         val quietEnd = if (endToday.toInstant().isAfter(nominal)) endToday else endToday.plusDays(1)
-        val floor = resetAt.minus(QUIET_FLOOR_BEFORE_RESET)
         val target = quietEnd.toInstant()
+        if (lead == AT_RESET_LEAD_MINUTES) return target to true
+        val floor = resetAt.minus(QUIET_FLOOR_BEFORE_RESET)
         return when {
             target.isBefore(floor) -> target to true
             floor.isAfter(nominal) -> floor to true
@@ -92,6 +121,7 @@ object ReminderPolicy {
     /**
      * Delivery-time re-evaluation, run by the alarm receiver against CURRENT
      * persisted evidence. Scheduling staleness can only suppress, never wrongly fire.
+     * Pass the window as recorded; projection happens here.
      */
     fun evaluateAtDelivery(
         rule: ReminderRule,
@@ -104,15 +134,36 @@ object ReminderPolicy {
         if (!rule.enabled) {
             return DeliveryDecision.Suppress("rule_disabled", "This reminder was turned off before delivery.")
         }
-        val resetAt = window.resetAt
-        if (resetAt == null || resetAt != expectedResetAt) {
-            return DeliveryDecision.Suppress(
-                "reset_changed",
-                "The reset time changed after this reminder was scheduled.",
-            )
+        // Does the evidence, rolled forward by its cadence, still put a reset exactly here?
+        val stillExpected =
+            CyclePolicy.current(window, cadence, expectedResetAt.minusSeconds(1)).resetAt == expectedResetAt
+
+        if (leadMinutes == AT_RESET_LEAD_MINUTES) {
+            // "Your allowance is back" needs the reset to have happened: the evidence still puts
+            // it here, or evidence taken after it already shows the next period. The finished
+            // cycle's capacity is irrelevant.
+            val reported = window.resetAt
+            val nextPeriodSeen = !window.observedAt.isBefore(expectedResetAt) &&
+                reported != null && reported.isAfter(expectedResetAt.plus(RESET_TOLERANCE))
+            if (!stillExpected && !nextPeriodSeen) return RESET_CHANGED
+            if (now.isAfter(expectedResetAt.plus(AT_RESET_NOTICE_LIMIT))) {
+                return DeliveryDecision.Suppress(
+                    "too_late",
+                    "The reset happened more than 12 hours ago, so a late notice would be noise.",
+                )
+            }
+            return DeliveryDecision.Deliver(ReminderIntent.RESET_HAPPENED, window.observedAt, null)
         }
-        if (!resetAt.isAfter(now)) {
-            return DeliveryDecision.Suppress("reset_passed", "The reset already happened.")
+
+        // Delivered after its reset: either that reset happened as planned, or evidence moved it.
+        if (!expectedResetAt.isAfter(now)) {
+            return if (stillExpected) DeliveryDecision.Suppress("reset_passed", "The reset already happened.") else RESET_CHANGED
+        }
+        val current = CyclePolicy.current(window, cadence, now)
+        if (current.resetAt != expectedResetAt) return RESET_CHANGED
+        // Nothing was observed this cycle: point at the reset, never assert what remains.
+        if (current.projection != null) {
+            return DeliveryDecision.Deliver(ReminderIntent.CHECK_USAGE, window.observedAt, null)
         }
 
         return when (val cap = window.capacity) {
