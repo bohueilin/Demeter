@@ -21,6 +21,8 @@ import com.demeter.domain.model.UsageAxis
 import com.demeter.domain.model.UsageWindow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
@@ -59,9 +61,16 @@ object UsageWidget {
     /** How late a redraw at a reset may land: the shortest window Android allows without an exact-alarm grant. */
     private val REDRAW_WINDOW: Duration = Duration.ofMinutes(10)
 
+    /**
+     * One render at a time. Unserialized, a render that read the database before a change
+     * (an account deleted, a newer figure saved) could land after the one that read it after,
+     * and the widget would keep showing the older state.
+     */
+    private val renderLock = Mutex()
+
     fun refresh(context: Context) {
         val app = context.applicationContext as DemeterApp
-        app.appScope.launch { runCatching { render(app) } }
+        app.appScope.launch { renderLock.withLock { runCatching { render(app) } } }
     }
 
     private suspend fun render(app: DemeterApp) {
