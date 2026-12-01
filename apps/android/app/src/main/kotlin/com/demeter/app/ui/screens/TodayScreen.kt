@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoMode
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Inbox
 import androidx.compose.material.icons.filled.Notifications
@@ -95,8 +96,13 @@ fun TodayScreen(
     onOpenCompare: () -> Unit = {},
     onEditReminder: (accountId: String, windowId: String) -> Unit = { _, _ -> },
     onOpenReview: () -> Unit = {},
+    onOpenCapture: () -> Unit = {},
 ) {
     val accounts by viewModel.repo.accounts().collectAsStateWithLifecycle(initialValue = emptyList())
+    // Reading captureVersion re-composes when the (unobservable) capture prefs change.
+    val showCaptureNudge = viewModel.captureVersion.intValue.let {
+        !viewModel.capture.anyInboxEnabled && !viewModel.capture.captureNudgeDismissed
+    }
     val states by viewModel.repo.windowStates().collectAsStateWithLifecycle(initialValue = emptyList())
     val rules by viewModel.repo.rules().collectAsStateWithLifecycle(initialValue = emptyList())
     val pending by viewModel.repo.pendingImports().collectAsStateWithLifecycle(initialValue = emptyList())
@@ -184,6 +190,15 @@ fun TodayScreen(
                         ReviewBanner(count = pending.size, onOpen = onOpenReview, modifier = Modifier.animateItem())
                     }
                 }
+                if (showCaptureNudge) {
+                    item(key = "capture", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                        AutomaticCaptureBanner(
+                            onTurnOn = onOpenCapture,
+                            onDismiss = { viewModel.dismissCaptureNudge() },
+                            modifier = Modifier.animateItem(),
+                        )
+                    }
+                }
                 if (suggestion != null) {
                     item(key = "suggested", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
                         SuggestedNextBanner(
@@ -219,7 +234,7 @@ fun TodayScreen(
  * "Fable only 92% left · Current session 8% left". Only windows with a real percentage
  * appear — reset-only checkpoints would just add noise here.
  */
-private fun secondaryLine(windows: List<UsageWindow>, primary: UsageWindow): String? {
+private fun secondaryLine(windows: List<UsageWindow>, primary: UsageWindow, now: Instant): String? {
     val others = windows
         .filter { it.id != primary.id }
         .filter { it.capacity is CapacityState.Known || it.capacity is CapacityState.Exhausted }
@@ -227,8 +242,11 @@ private fun secondaryLine(windows: List<UsageWindow>, primary: UsageWindow): Str
         .take(2)
     if (others.isEmpty()) return null
     return others.joinToString(" · ") { w ->
-        val remaining = when (val cap = w.capacity) {
-            is CapacityState.Known -> "${cap.remainingPercent}% left"
+        val cap = w.capacity
+        val remaining = when {
+            // Its figure belongs to a cycle that already ended.
+            resetPassed(w, now) -> "has reset"
+            cap is CapacityState.Known -> "${cap.remainingPercent}% left"
             else -> "used up"
         }
         "${w.label} $remaining"
@@ -372,6 +390,49 @@ private fun summaryLine(accounts: List<MonitoredAccount>, windows: List<UsageWin
         atRisk == 0 -> "${accounts.size} account${if (accounts.size == 1) "" else "s"} · nothing urgent right now"
         atRisk == 1 -> "1 window may reset with capacity remaining"
         else -> "$atRisk windows may reset with capacity remaining"
+    }
+}
+
+/**
+ * Shown until automatic capture is on or the user says no: most people never open Settings,
+ * and typing numbers by hand is exactly what automatic capture removes.
+ */
+@Composable
+private fun AutomaticCaptureBanner(onTurnOn: () -> Unit, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+    Card(
+        modifier = modifier,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+    ) {
+        Column(Modifier.padding(start = 14.dp, top = 14.dp, end = 14.dp, bottom = 6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Filled.AutoMode,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                )
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    "Keep these current without typing",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Take a screenshot of any usage page and Demeter updates the account by itself — read on " +
+                    "this phone, never stored or sent.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onTertiaryContainer,
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onDismiss) {
+                    Text("Not now", color = MaterialTheme.colorScheme.onTertiaryContainer)
+                }
+                TextButton(onClick = onTurnOn) {
+                    Text("Set up", color = MaterialTheme.colorScheme.onTertiaryContainer, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
     }
 }
 
@@ -537,15 +598,10 @@ private fun AccountCard(
                 Spacer(Modifier.height(12.dp))
                 val axis = DashboardPolicy.usageAxis(primary, now)
                 val badge = usageBadge(axis, primary, now)
-                val ringPercent = when (val cap = primary.capacity) {
-                    is com.demeter.domain.model.CapacityState.Known -> cap.remainingPercent
-                    is com.demeter.domain.model.CapacityState.Exhausted -> 0
-                    is com.demeter.domain.model.CapacityState.UnknownLimit -> null
-                }
                 val (value, unit) = primaryMetric(primary, now)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     UsageRing(
-                        percent = ringPercent,
+                        percent = ringPercent(primary, now),
                         color = badge.color,
                         centerTop = value,
                         centerBottom = unit,
@@ -572,7 +628,7 @@ private fun AccountCard(
                 }
                 Spacer(Modifier.height(10.dp))
                 Badge(evidenceBadge(com.demeter.domain.model.FreshnessPolicy.evidenceAxis(primary.observedAt, primary.effectiveDuration, now), primary, now))
-                secondaryLine(windows, primary)?.let { note ->
+                secondaryLine(windows, primary, now)?.let { note ->
                     Spacer(Modifier.height(8.dp))
                     Text(
                         note,

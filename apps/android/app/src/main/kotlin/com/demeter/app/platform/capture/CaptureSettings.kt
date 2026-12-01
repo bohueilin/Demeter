@@ -36,6 +36,11 @@ class CaptureSettings(context: Context) {
         get() = prefs.getBoolean(KEY_AUTO_REMINDERS, true)
         set(value) = prefs.edit().putBoolean(KEY_AUTO_REMINDERS, value).apply()
 
+    /** The user said "Not now" to the Today-screen invitation to turn automatic capture on. */
+    var captureNudgeDismissed: Boolean
+        get() = prefs.getBoolean(KEY_NUDGE_DISMISSED, false)
+        set(value) = prefs.edit().putBoolean(KEY_NUDGE_DISMISSED, value).apply()
+
     /** Bridge windows the last snapshot reported but Demeter couldn't link on its own (JSON). */
     var bridgeUnlinkedJson: String?
         get() = prefs.getString(KEY_BRIDGE_UNLINKED, null)
@@ -56,7 +61,7 @@ class CaptureSettings(context: Context) {
         prefs.edit()
             .remove(KEY_SCREENSHOT_TREE).remove(KEY_SCREENSHOT_SINCE).remove(KEY_BRIDGE_TREE)
             .remove(KEY_AUTO_APPLY).remove(KEY_LAST_PASS).remove(KEY_LAST_SUMMARY).remove(KEY_BRIDGE_UNLINKED)
-            .remove(KEY_AUTO_REMINDERS)
+            .remove(KEY_AUTO_REMINDERS).remove(KEY_NUDGE_DISMISSED)
             .apply()
     }
 
@@ -69,5 +74,6 @@ class CaptureSettings(context: Context) {
         const val KEY_LAST_SUMMARY = "capture_last_summary"
         const val KEY_BRIDGE_UNLINKED = "capture_bridge_unlinked"
         const val KEY_AUTO_REMINDERS = "auto_reminders"
+        const val KEY_NUDGE_DISMISSED = "capture_nudge_dismissed"
     }
 }

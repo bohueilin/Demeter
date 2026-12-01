@@ -227,13 +227,8 @@ private fun ComparePane(
                 val axis = DashboardPolicy.usageAxis(primary, now)
                 val badge = usageBadge(axis, primary, now)
                 val (value, unit) = primaryMetric(primary, now)
-                val percent = when (val cap = primary.capacity) {
-                    is CapacityState.Known -> cap.remainingPercent
-                    is CapacityState.Exhausted -> 0
-                    is CapacityState.UnknownLimit -> null
-                }
                 UsageRing(
-                    percent = percent,
+                    percent = ringPercent(primary, now),
                     color = badge.color,
                     centerTop = value,
                     centerBottom = unit,

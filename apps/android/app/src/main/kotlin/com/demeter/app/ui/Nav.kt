@@ -58,6 +58,7 @@ fun DemeterNavHost(navController: NavHostController, viewModel: DemeterViewModel
                     navController.navigate("reminder/$accountId/$windowId")
                 },
                 onOpenReview = { navController.navigate("review") },
+                onOpenCapture = { navController.navigate("capture") },
             )
         }
         composable("capture") {

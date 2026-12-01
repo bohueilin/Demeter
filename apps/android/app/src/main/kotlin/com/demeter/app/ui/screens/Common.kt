@@ -123,8 +123,26 @@ fun Badge(badge: AxisBadge, modifier: Modifier = Modifier) {
     }
 }
 
-/** The value a card leads with. Unknown limits lead with the reset countdown, never a fake %. */
+/** A reset in the past means the recorded figure describes a cycle that has already ended. */
+fun resetPassed(window: UsageWindow, now: Instant): Boolean =
+    window.resetAt?.let { !it.isAfter(now) } == true
+
+/** How full a ring may be drawn: null (track only) when the figure is unknown or out of date. */
+fun ringPercent(window: UsageWindow, now: Instant): Int? {
+    if (resetPassed(window, now)) return null
+    return when (val cap = window.capacity) {
+        is com.demeter.domain.model.CapacityState.Known -> cap.remainingPercent
+        is com.demeter.domain.model.CapacityState.Exhausted -> 0
+        is com.demeter.domain.model.CapacityState.UnknownLimit -> null
+    }
+}
+
+/**
+ * The value a card leads with. Unknown limits lead with the reset countdown, never a fake %,
+ * and a passed reset never shows last cycle's figure as if it still applied.
+ */
 fun primaryMetric(window: UsageWindow, now: Instant): Pair<String, String> {
+    if (resetPassed(window, now)) return "Reset" to "passed"
     return when (val cap = window.capacity) {
         is com.demeter.domain.model.CapacityState.Known ->
             "${cap.remainingPercent}%" to "left"

@@ -447,6 +447,11 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
         captureChanged()
     }
 
+    fun dismissCaptureNudge() {
+        capture.captureNudgeDismissed = true
+        captureChanged()
+    }
+
     /** Only affects windows tracked from now on; existing rules are never touched. */
     fun setAutoReminders(enabled: Boolean) {
         capture.autoReminders = enabled
