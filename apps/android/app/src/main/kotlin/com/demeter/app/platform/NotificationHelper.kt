@@ -120,7 +120,7 @@ object NotificationHelper {
                 "Demeter read them but wasn't sure enough to apply them on its own. One tap each in Review."
             },
             // Nothing was applied: the locked screen must not claim an update.
-            publicTitle = "Demeter has screenshots to review",
+            publicTitle = if (one) "Demeter has a screenshot to review" else "Demeter has screenshots to review",
             openIntent = Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_DESTINATION, "review"),
             requestCode = TAG_REVIEW.hashCode(),
         )
@@ -151,8 +151,16 @@ object NotificationHelper {
      */
     internal fun reminderTags(active: List<String?>, accountId: String, windowId: String? = null, keep: String? = null): List<String> {
         val prefix = "demeter:$accountId:" + (windowId?.let { "$it:" } ?: "")
-        return active.filterNotNull().filter { it.startsWith(prefix) && it != keep }
+        // A late notice for an earlier cycle (quiet hours can hold one) never retires a later
+        // cycle's: older never overwrites newer.
+        val keepReset = keep?.let(::resetEpochOf)
+        return active.filterNotNull().filter {
+            it.startsWith(prefix) && it != keep && (keepReset == null || (resetEpochOf(it) ?: Long.MIN_VALUE) <= keepReset)
+        }
     }
+
+    /** The reset epoch second in a [ReminderPolicy.logicalId] tag: "demeter:account:window:reset:lead". */
+    private fun resetEpochOf(tag: String): Long? = tag.split(":").getOrNull(3)?.toLongOrNull()
 
     /**
      * Clears reminders that no longer hold: a deleted account's or window's (they name it and

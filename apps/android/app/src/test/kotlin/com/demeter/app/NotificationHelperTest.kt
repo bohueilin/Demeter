@@ -30,6 +30,8 @@ class NotificationHelperTest {
         val active = listOf(keep, older, lastCycle, otherWindow, otherAccount, "demeter:test", null)
 
         assertEquals(listOf(older, lastCycle), NotificationHelper.reminderTags(active, "acc-1", "win-1", keep))
+        // A late notice for last cycle (held by quiet hours) leaves this cycle's warning alone.
+        assertEquals(emptyList<String>(), NotificationHelper.reminderTags(active, "acc-1", "win-1", lastCycle))
         // A deleted account takes every one of its windows' reminders, and nobody else's.
         assertEquals(listOf(keep, older, lastCycle, otherWindow), NotificationHelper.reminderTags(active, "acc-1"))
     }
