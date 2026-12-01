@@ -79,5 +79,7 @@ dependencies {
     // with no network and no Play Services download — preserving the app's offline posture.
     implementation(libs.mlkit.text.recognition)
     testImplementation(libs.junit)
+    // Android's org.json is a stub in JVM unit tests; the real library stands in for it.
+    testImplementation(libs.org.json)
     debugImplementation(libs.androidx.compose.ui.tooling)
 }

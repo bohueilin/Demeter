@@ -1,0 +1,44 @@
+#!/usr/bin/python3
+"""Test stand-in for `codex app-server`: newline-delimited JSON-RPC on stdio.
+
+FAKE_CODEX_MODE: ok (default) | error | hang | exit
+FAKE_CODEX_RESULT: JSON result for account/rateLimits/read
+FAKE_CODEX_LOG: file that receives every message the bridge sent, one per line
+"""
+import json
+import os
+import sys
+
+if sys.argv[1:] != ["-s", "read-only", "-a", "never", "app-server"]:
+    sys.exit(64)
+mode = os.environ.get("FAKE_CODEX_MODE", "ok")
+if mode == "exit":
+    sys.exit(1)
+result = json.loads(os.environ.get("FAKE_CODEX_RESULT", "{}"))
+log_path = os.environ.get("FAKE_CODEX_LOG")
+
+
+def reply(message):
+    sys.stdout.write(json.dumps(message) + "\n")
+    sys.stdout.flush()
+
+
+for line in sys.stdin:
+    message = json.loads(line)
+    if log_path:
+        with open(log_path, "a") as f:
+            f.write(json.dumps(message) + "\n")
+    if mode == "hang":
+        continue
+    method = message.get("method")
+    if method == "initialize":
+        reply({"method": "remoteControl/status/changed", "params": {"status": "disabled"}})
+        sys.stdout.write("not json, a stray log line\n")
+        reply({"id": 1, "result": {"userAgent": "fake"}})
+    elif method == "account/rateLimits/read":
+        if "params" in message:
+            reply({"id": message["id"], "error": {"code": -32600, "message": "Invalid request"}})
+        elif mode == "error":
+            reply({"id": message["id"], "error": {"code": -32603, "message": "boom"}})
+        else:
+            reply({"id": message["id"], "result": result})

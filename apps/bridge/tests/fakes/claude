@@ -1,0 +1,11 @@
+#!/usr/bin/python3
+"""Test stand-in for `claude -p /usage`: prints the file named by FAKE_CLAUDE_OUTPUT and logs
+its arguments to FAKE_CLAUDE_LOG."""
+import json
+import os
+import sys
+
+with open(os.environ["FAKE_CLAUDE_LOG"], "a") as f:
+    f.write(json.dumps(sys.argv[1:]) + "\n")
+with open(os.environ["FAKE_CLAUDE_OUTPUT"]) as f:
+    sys.stdout.write(f.read())
