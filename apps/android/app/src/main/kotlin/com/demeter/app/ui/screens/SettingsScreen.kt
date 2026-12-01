@@ -86,11 +86,20 @@ fun SettingsScreen(viewModel: DemeterViewModel, onBack: () -> Unit, onOpenCaptur
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.semantics { heading() },
                     )
+                    // Says only what is really on: a bridge folder without a paired Mac updates nothing yet.
+                    val pairings by viewModel.repo.bridgePairings()
+                        .collectAsStateWithLifecycle<List<com.demeter.app.data.BridgePairingEntity>?>(initialValue = null)
+                    val screenshots = viewModel.captureVersion.intValue.let { viewModel.capture.screenshotTree != null }
+                    val mac = viewModel.capture.bridgeTree != null
+                    val paired = pairings?.isNotEmpty() ?: true // not loaded yet: don't flash "not paired"
                     Text(
-                        if (viewModel.capture.anyInboxEnabled) {
-                            "On — screenshots and your Mac keep Demeter current."
-                        } else {
-                            "Off — turn on to update from screenshots or your Mac, without typing."
+                        when {
+                            screenshots && mac && paired -> "On — screenshots and your Mac keep Demeter current."
+                            screenshots && mac -> "On — screenshots keep Demeter current. Your Mac isn't paired yet."
+                            screenshots -> "On — new screenshots keep Demeter current."
+                            mac && paired -> "On — your Mac keeps Demeter current."
+                            mac -> "On — waiting for your Mac to pair."
+                            else -> "Off — turn on to update from screenshots or your Mac, without typing."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,

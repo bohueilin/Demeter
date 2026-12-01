@@ -408,6 +408,22 @@ class CarrierTests(TempCase):
         self.assertEqual(pick([("emulator-5554", "device")], "emulator-5554"),
                          ("emulator-5554", None))
 
+    def test_configured_phone_is_never_swapped_for_another(self):
+        pick = bridge.pick_device
+        self.assertEqual(pick([("OTHER", "device")], "MYPIXEL"),
+                         (None, "Phone MYPIXEL is not connected over adb."))
+        self.assertEqual(pick([("OTHER", "device"), ("emulator-5554", "device")], "MYPIXEL")[0],
+                         None)
+        self.assertIn("not allowed USB debugging",
+                      pick([("MYPIXEL", "unauthorized"), ("OTHER", "device")], "MYPIXEL")[1])
+
+    def test_configured_phone_absent_delivers_nothing(self):
+        self.env(FAKE_ADB_DEVICES="OTHER:device")
+        result = bridge.deliver_adb({"adb_path": FAKE_ADB, "device": "MYPIXEL"},
+                                    [("demeter-bridge.json", self.file)])
+        self.assertEqual(result["status"], "skipped")
+        self.assertEqual(self.adb_calls(), [["devices"]])
+
     def test_push_to_tmp_then_rename(self):
         self.env(FAKE_ADB_DEVICES="4B11:device,emulator-5554:device")
         result = bridge.deliver_adb({"adb_path": FAKE_ADB},

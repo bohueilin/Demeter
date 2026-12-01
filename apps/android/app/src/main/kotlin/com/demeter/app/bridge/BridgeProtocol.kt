@@ -133,13 +133,16 @@ object BridgeProtocol {
             return rejected("unsupported_format", "The bridge file is in a format this version of Demeter does not understand.")
         }
         val keyId = envelope.opt("key_id") as? String
-        val bridge = pinned.firstOrNull { it.keyId == keyId }
+        // Several pairings can share a key (a copied pairing file, or a bridge set up again with
+        // its key kept). The key verifies the signature; the signed bridge_id then picks the pairing.
+        val sameKey = pinned.filter { it.keyId == keyId }
+        val key = sameKey.firstOrNull()
             ?: return rejected("unknown_key", "The snapshot was signed by a Mac that is not paired with Demeter.")
 
         val payloadBytes = decodeBase64(envelope.opt("payload"))
         val signature = decodeBase64(envelope.opt("sig"))
         if (payloadBytes == null || signature == null ||
-            !verifies(bridge.publicKeyB64, payloadBytes, signature)
+            !verifies(key.publicKeyB64, payloadBytes, signature)
         ) {
             return rejected("bad_signature", "The snapshot's signature does not match the paired Mac's key, so it was ignored.")
         }
@@ -150,9 +153,12 @@ object BridgeProtocol {
         if (version != 1L) {
             return rejected("unsupported_version", "The snapshot uses protocol version ${version ?: "unknown"}, which this version of Demeter does not understand.")
         }
-        if (payload.opt("bridge_id") != bridge.bridgeId) {
-            return rejected("bridge_mismatch", "The snapshot names a different bridge than the Mac paired with this key.")
-        }
+        val bridge = sameKey.firstOrNull { it.bridgeId == payload.opt("bridge_id") }
+            ?: return rejected(
+                "bridge_mismatch",
+                "The snapshot names a different bridge than the Mac paired with this key. " +
+                    "If you set the bridge up again on that Mac, unpair it here and pair again.",
+            )
         val seq = whole(payload.opt("seq"))
         val issuedAt = epoch(payload.opt("issued_at"))
         if (seq == null || issuedAt == null) {

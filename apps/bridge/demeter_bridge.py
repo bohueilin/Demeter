@@ -586,10 +586,15 @@ def adb_devices(adb):
 
 def pick_device(devices, configured):
     """(serial, None) or (None, why). Auto-pick skips emulators: one is often attached
-    alongside the real phone and may belong to someone else's session."""
+    alongside the real phone and may belong to someone else's session. A phone chosen with
+    --device is never swapped for another: usage data goes only where the user said."""
     ready = [serial for serial, state in devices if state == "device"]
-    if configured and configured in ready:
-        return configured, None
+    if configured:
+        if configured in ready:
+            return configured, None
+        if (configured, "unauthorized") in devices:
+            return None, f"Phone {configured} has not allowed USB debugging from this Mac."
+        return None, f"Phone {configured} is not connected over adb."
     phones = [serial for serial in ready if not serial.startswith("emulator-")]
     if len(phones) == 1:
         return phones[0], None

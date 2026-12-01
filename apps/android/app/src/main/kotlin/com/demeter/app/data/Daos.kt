@@ -177,10 +177,11 @@ interface BridgeDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPairing(pairing: BridgePairingEntity)
 
-    @Query("SELECT * FROM bridge_pairings")
+    // Ordered, so nothing depends on SQLite's row order (REPLACE moves a row to the end).
+    @Query("SELECT * FROM bridge_pairings ORDER BY pairedAtEpochSec, bridgeId")
     fun pairings(): Flow<List<BridgePairingEntity>>
 
-    @Query("SELECT * FROM bridge_pairings")
+    @Query("SELECT * FROM bridge_pairings ORDER BY pairedAtEpochSec, bridgeId")
     suspend fun pairingsOnce(): List<BridgePairingEntity>
 
     @Query("SELECT * FROM bridge_pairings WHERE bridgeId = :bridgeId")
@@ -189,11 +190,30 @@ interface BridgeDao {
     @Query("DELETE FROM bridge_pairings WHERE bridgeId = :bridgeId")
     suspend fun deletePairing(bridgeId: String)
 
+    /** An UPDATE, not an upsert: if the user unpaired meanwhile, the pairing stays gone. */
+    @Query(
+        """UPDATE bridge_pairings SET lastSeq = :seq, lastIssuedAtEpochSec = :issuedAt,
+           lastCheckedAtEpochSec = :checkedAt, lastStatus = :status
+           WHERE bridgeId = :bridgeId AND keyId = :keyId""",
+    )
+    suspend fun recordAccepted(bridgeId: String, keyId: String, seq: Long, issuedAt: Long, checkedAt: Long, status: String?)
+
+    /** Every pairing shares the one snapshot file, so a rejection is news for all of them. */
+    @Query("UPDATE bridge_pairings SET lastCheckedAtEpochSec = :checkedAt, lastStatus = :status")
+    suspend fun recordRejected(checkedAt: Long, status: String)
+
+    /** Lets the last accepted snapshot be read once more. */
+    @Query("UPDATE bridge_pairings SET lastSeq = MAX(lastSeq - 1, 0) WHERE bridgeId = :bridgeId")
+    suspend fun rewindSeq(bridgeId: String)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertLink(link: BridgeWindowLinkEntity)
 
     @Query("SELECT * FROM bridge_window_links")
     fun links(): Flow<List<BridgeWindowLinkEntity>>
+
+    @Query("SELECT * FROM bridge_window_links")
+    suspend fun linksOnce(): List<BridgeWindowLinkEntity>
 
     @Query("SELECT * FROM bridge_window_links WHERE windowKey = :windowKey")
     suspend fun link(windowKey: String): BridgeWindowLinkEntity?

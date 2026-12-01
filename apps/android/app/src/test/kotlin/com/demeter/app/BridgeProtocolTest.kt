@@ -3,7 +3,15 @@ package com.demeter.app
 import com.demeter.app.bridge.BridgeProtocol
 import com.demeter.app.bridge.OpenResult
 import com.demeter.app.bridge.PinnedBridge
+import com.demeter.app.data.BridgeWindowLinkEntity
+import com.demeter.app.platform.capture.BridgeInbox
+import com.demeter.domain.model.CapacityState
+import com.demeter.domain.model.ConfirmationState
+import com.demeter.domain.model.MonitoredAccount
 import com.demeter.domain.model.Provider
+import com.demeter.domain.model.SourceType
+import com.demeter.domain.model.UsageWindow
+import com.demeter.domain.model.WindowKind
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -122,6 +130,17 @@ class BridgeProtocolTest {
     fun rejectsBridgeIdMismatch() = assertRejected("bridge_mismatch", open("bridge_mismatch"))
 
     @Test
+    fun aSecondPairingWithTheSameKeyDoesNotShadowThePairedMac() {
+        // A copied pairing file under another bridge_id carries the same key and fingerprint.
+        val shadow = pin().copy(bridgeId = "copy-0000")
+        val snapshot = accepted(BridgeProtocol.open(envelope("valid"), listOf(shadow, pin()), issuedAt))
+        assertEquals(paired.getString("bridge_id"), snapshot.bridgeId)
+        // The replay check uses the matching pairing's sequence, not the first one found.
+        assertRejected("replay", BridgeProtocol.open(envelope("valid"), listOf(shadow, pin(lastSeq = 412)), issuedAt))
+        assertRejected("bridge_mismatch", BridgeProtocol.open(envelope("valid"), listOf(shadow), issuedAt))
+    }
+
+    @Test
     fun rejectsUnsupportedVersion() = assertRejected("unsupported_version", open("version_2"))
 
     @Test
@@ -200,5 +219,91 @@ class BridgeProtocolTest {
         val fingerprint = BridgeProtocol.fingerprint(paired.getString("key_id"))
         assertTrue(Regex("^([0-9A-F]{4} ){7}[0-9A-F]{4}$").matches(fingerprint))
         assertEquals(paired.getString("fingerprint"), fingerprint)
+    }
+}
+
+/** Where a bridge window goes: decided alone only when there is one obvious place. */
+class BridgeLinkingTest {
+
+    private val at = Instant.ofEpochSecond(1_795_900_000)
+    private val work = MonitoredAccount("work", Provider.ANTHROPIC, "Work", at)
+    private val home = MonitoredAccount("home", Provider.ANTHROPIC, "Home", at)
+    private val chatgpt = MonitoredAccount("gpt", Provider.OPENAI, "ChatGPT", at)
+
+    private fun window(id: String, account: MonitoredAccount, kind: WindowKind = WindowKind.WEEKLY, label: String = "All models") =
+        UsageWindow(id, account.id, label, kind, CapacityState.Known(50), null, null, at, SourceType.MANUAL, ConfirmationState.USER_EDITED)
+
+    private val fable = BridgeInbox.Unlinked("ANTHROPIC/claude/fable/10080", Provider.ANTHROPIC, "Claude weekly (fable)", 10080, "mac-1")
+    private fun fedBy(windowKey: String, windowId: String, accountId: String = "work") =
+        BridgeWindowLinkEntity(windowKey, "mac-1", accountId, windowId, "All models", 0)
+
+    private fun places(targets: List<BridgeInbox.LinkTarget>) = targets.map { it.accountId to it.windowId }
+
+    @Test
+    fun theOneObviousPlaceIsLinkedWithoutAsking() {
+        val weekly = window("w1", work)
+        assertEquals("work" to "w1", BridgeInbox.autoTarget(fable, false, listOf(work), listOf(weekly), emptyList())
+            ?.let { it.accountId to it.windowId })
+        // No weekly window yet: a new one.
+        assertEquals("work" to null, BridgeInbox.autoTarget(fable, false, listOf(work, chatgpt), emptyList(), emptyList())
+            ?.let { it.accountId to it.windowId })
+        // Two accounts, or two weekly windows: ask.
+        assertNull(BridgeInbox.autoTarget(fable, false, listOf(work, home), listOf(weekly), emptyList()))
+        assertNull(BridgeInbox.autoTarget(fable, false, listOf(work), listOf(weekly, window("w2", work)), emptyList()))
+    }
+
+    @Test
+    fun aWindowAnotherBridgeWindowFeedsIsNeverTakenAutomatically() {
+        val weekly = window("w1", work)
+        val allModels = fedBy("ANTHROPIC/claude/weekly/10080", "w1")
+        assertNull(BridgeInbox.autoTarget(fable, false, listOf(work), listOf(weekly), listOf(allModels)))
+        // Its own earlier link does not count against it.
+        val own = fedBy(fable.windowKey, "w1")
+        assertEquals("w1", BridgeInbox.autoTarget(fable, false, listOf(work), listOf(weekly), listOf(own))?.windowId)
+    }
+
+    @Test
+    fun twoWindowsOfOneLengthInASnapshotAreAsked() {
+        // Claude reports an all-models week and a Fable week: either could pass for the account's weekly window.
+        assertNull(BridgeInbox.autoTarget(fable, true, listOf(work), listOf(window("w1", work)), emptyList()))
+        assertNull(BridgeInbox.autoTarget(fable, true, listOf(work), emptyList(), emptyList()))
+    }
+
+    @Test
+    fun theUserIsOfferedEveryFreeWindowOfThatLengthOrSomethingNew() {
+        val windows = listOf(
+            window("w1", work),
+            window("s1", work, WindowKind.SESSION, "Session"),
+            window("w2", home),
+            window("g1", chatgpt),
+        )
+        val feeds = listOf(fedBy("ANTHROPIC/claude/weekly/10080", "w2", "home"))
+        val offered = BridgeInbox.linkTargets(fable, listOf(work, home, chatgpt), windows, feeds, canAddAccount = true)
+        assertEquals(listOf("work" to "w1", "work" to null, "home" to null, null to null), places(offered))
+        assertEquals(
+            listOf("All models on Work", "a new window on Work", "a new window on Home", "a new Claude account"),
+            offered.map { it.description },
+        )
+        val full = BridgeInbox.linkTargets(fable, listOf(work, home), windows, feeds, canAddAccount = false)
+        assertEquals(listOf("work" to "w1", "work" to null, "home" to null), places(full))
+    }
+
+    @Test
+    fun unlinkedQuestionsRememberWhichMacAsked() {
+        val json = BridgeInbox.encodeUnlinked(listOf(fable, fable.copy(windowKey = "ANTHROPIC/claude/none/none", windowMinutes = null)))
+        assertEquals(listOf(fable, fable.copy(windowKey = "ANTHROPIC/claude/none/none", windowMinutes = null)), BridgeInbox.decodeUnlinked(json))
+        // A question saved before it named its Mac can't be answered; it waits for the next snapshot.
+        val legacy = """[{"key":"OPENAI/codex/codex/10080","provider":"OPENAI","label":"Codex weekly","minutes":10080}]"""
+        assertTrue(BridgeInbox.decodeUnlinked(legacy).isEmpty())
+    }
+
+    @Test
+    fun anExistingLinkCanBeAskedAgain() {
+        val question = BridgeInbox.questionFor(fedBy("ANTHROPIC/claude/fable/10080", "w1"))
+        assertEquals(fable, question)
+        val codex = BridgeInbox.questionFor(fedBy("OPENAI/codex/codex/300", "s1"))
+        assertEquals("Codex 5-hour", codex?.label)
+        assertEquals(Provider.OPENAI, codex?.provider)
+        assertNull(BridgeInbox.questionFor(fedBy("not-a-key", "w1")))
     }
 }
