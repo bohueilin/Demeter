@@ -183,8 +183,8 @@ fun CaptureScreen(viewModel: DemeterViewModel, onBack: () -> Unit, onOpenReview:
                     Column(Modifier.weight(1f)) {
                         Text("Apply sure matches by themselves", style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            "Each automatic update can be undone here or from its notification. " +
-                                "Off: every recognised screenshot waits in Review.",
+                            "Each automatic update can be undone here or from its notification, until a " +
+                                "newer reading replaces it. Off: every recognised screenshot waits in Review.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -301,8 +301,10 @@ internal fun StatusLine(ok: Boolean, text: String, warning: Boolean = false) {
 }
 
 /**
- * The last week's automatic updates, each with its own Undo. The notification's Undo goes away
- * when it is dismissed, and is never posted when notifications are off; this list stays.
+ * The last week's automatic updates that can still be undone, each with its own Undo. The
+ * notification's Undo goes away when it is dismissed, and is never posted when notifications
+ * are off; this list stays. An update a newer reading has replaced drops off, because undoing
+ * it would put an older reading back on top.
  */
 @Composable
 private fun RecentUpdates(rows: List<RecentImportRow>, now: Instant, onUndo: (String) -> Unit) {

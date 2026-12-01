@@ -532,24 +532,25 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Screenshot imports since [sinceEpochSec] that are not undone yet, newest first. */
+    /**
+     * Screenshot imports since [sinceEpochSec] that can still be undone, newest first: not
+     * undone yet, and no newer reading has replaced any of theirs.
+     */
     fun recentAutomaticUpdates(sinceEpochSec: Long): kotlinx.coroutines.flow.Flow<List<com.demeter.app.data.RecentImportRow>> =
-        container.db.recentImportsDao().undoableSince(sinceEpochSec)
+        kotlinx.coroutines.flow.combine(
+            container.db.recentImportsDao().notUndoneSince(sinceEpochSec),
+            container.db.evidenceDao().latestWindows(),
+        ) { rows, latest ->
+            val latestRowIds = latest.mapTo(HashSet()) { it.rowId }
+            rows.filter { com.demeter.app.platform.capture.ImportUndo.stillLatest(it.evidenceRowIdsCsv, latestRowIds) }
+        }
 
     /**
      * The in-app Undo for an automatic update — the notification's Undo can be dismissed, or
-     * never posted when notifications are off. Same steps as the notification action.
+     * never posted when notifications are off. Same path as the notification action.
      */
     fun undoAutomaticUpdate(importId: String) {
-        val app = getApplication<DemeterApp>()
-        viewModelScope.launch {
-            if (repo.undoImport(importId)) {
-                container.reconciler.reconcile("inbox")
-                UsageWidget.refresh(app)
-            }
-            // Its notification would otherwise still offer an Undo that does nothing.
-            NotificationHelper.cancel(app, NotificationHelper.importTag(importId))
-        }
+        viewModelScope.launch { com.demeter.app.platform.capture.ImportUndo.undo(getApplication(), importId) }
     }
 
     /** Applies a reviewed screenshot to [accountId], as confirmed evidence. */
