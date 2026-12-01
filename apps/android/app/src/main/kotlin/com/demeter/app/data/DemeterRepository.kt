@@ -197,6 +197,8 @@ class DemeterRepository(
     ): Pair<String, Long> {
         val id = windowId ?: UUID.randomUUID().toString()
         val previous = windowId?.let { windowStateFor(it) }
+        // A bridge link arrives with its window id already chosen, so "new" means no rows yet.
+        val firstRow = windowId == null || db.evidenceDao().latestForWindow(windowId) == null
         val rowId = db.evidenceDao().insert(
             WindowEvidenceEntity(
                 windowId = id,
@@ -218,9 +220,17 @@ class DemeterRepository(
             ),
         )
         if (!quiet) {
-            logEvent(accountId, id, "evidence_recorded", "Usage updated from ${source.displayLabel.lowercase()}.")
+            logEvent(
+                accountId, id, "evidence_recorded",
+                when (source) {
+                    SourceType.MANUAL -> "Usage entered by hand."
+                    SourceType.PASTE -> "Usage updated from pasted text."
+                    SourceType.SCREENSHOT -> "Usage updated from a screenshot."
+                    SourceType.BRIDGE -> "Usage updated from your Mac."
+                },
+            )
         }
-        if (windowId == null) addDefaultReminder(accountId, id, kind, label)
+        if (firstRow) addDefaultReminder(accountId, id, kind, label)
         // A fixed weekly reset that moved is worth saying out loud: projections now follow
         // the new anchor, and the user should know why their countdown changed.
         val prevReset = previous?.window?.resetAt

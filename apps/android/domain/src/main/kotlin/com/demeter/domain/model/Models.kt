@@ -20,7 +20,8 @@ enum class SourceType(val displayLabel: String) {
     MANUAL("Entered manually"),
     PASTE("Pasted text"),
     SCREENSHOT("Screenshot"),
-    BRIDGE("Bridge"),
+    /** Read by the paired Mac helper from the provider's own usage report. */
+    BRIDGE("Your Mac"),
 }
 
 /**

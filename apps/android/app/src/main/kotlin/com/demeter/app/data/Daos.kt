@@ -45,13 +45,18 @@ interface EvidenceDao {
     @Query(
         """SELECT windowId, resetAtEpochSec FROM window_evidence
            WHERE deleted = 0 AND resetAtEpochSec IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM import_records r WHERE r.undone = 1
+               AND (',' || r.evidenceRowIdsCsv || ',') LIKE ('%,' || window_evidence.rowId || ',%'))
            ORDER BY observedAtEpochSec, rowId""",
     )
+    /** Every reset ever recorded, oldest first — minus readings an Undo took back. */
     fun resetHistory(): Flow<List<ResetPoint>>
 
     @Query(
         """SELECT windowId, resetAtEpochSec FROM window_evidence
            WHERE deleted = 0 AND resetAtEpochSec IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM import_records r WHERE r.undone = 1
+               AND (',' || r.evidenceRowIdsCsv || ',') LIKE ('%,' || window_evidence.rowId || ',%'))
            ORDER BY observedAtEpochSec, rowId""",
     )
     suspend fun resetHistoryOnce(): List<ResetPoint>

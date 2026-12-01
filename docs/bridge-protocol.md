@@ -61,7 +61,7 @@ user to re-pair; envelopes signed by an unpaired key are ignored.
 ```
 
 The signature covers the **decoded payload bytes**, so no JSON canonicalisation is needed.
-The signature is ASN.1 DER (X9.62), 70–72 bytes — not raw r‖s.
+The signature is ASN.1 DER (X9.62), at most 72 bytes (shorter when r or s has a leading zero byte) — not raw r‖s. Verifiers must not enforce a length.
 
 ### Payload
 

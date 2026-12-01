@@ -148,6 +148,7 @@ private fun capacityLine(w: ParsedWindow): String? = when {
 }
 
 private fun resetLine(w: ParsedWindow, now: Instant): String = when {
+    w.resetAt != null && !w.resetTimeShown -> "Resets ${TimeFormat.parsedResetLabel(w.resetAt, timeShown = false)}"
     w.resetAt != null -> "Resets ${TimeFormat.resetLabel(w.resetAt)} · ${TimeFormat.untilPhrase(w.resetAt, now)}"
     w.resetText != null -> w.resetText
     else -> "No reset time detected"

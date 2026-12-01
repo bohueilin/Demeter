@@ -2,7 +2,9 @@ package com.demeter.app.platform
 
 import com.demeter.app.data.DemeterRepository
 import com.demeter.app.data.ScheduledReminderEntity
+import com.demeter.domain.reminder.AT_RESET_LEAD_MINUTES
 import com.demeter.domain.reminder.ReminderPolicy
+import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 
@@ -21,6 +23,15 @@ class Reconciler(
     private companion object {
         /** Routine passes that only log when they actually changed a schedule. */
         val QUIET_REASONS = setOf("app_launch", "delivery", "maintenance", "inbox")
+
+        /** Matches the domain's limit: an at-reset notice more than 12h late is dropped. */
+        val AT_RESET_NOTICE_LIMIT: Duration = Duration.ofHours(12)
+
+        fun heldAtResetNotice(entry: ScheduledReminderEntity, now: Instant): Boolean {
+            if (entry.leadMinutes != AT_RESET_LEAD_MINUTES) return false
+            val resetAt = Instant.ofEpochSecond(entry.resetAtEpochSec)
+            return !resetAt.isAfter(now) && now.isBefore(resetAt.plus(AT_RESET_NOTICE_LIMIT))
+        }
     }
 
     suspend fun reconcile(reason: String) {
@@ -40,14 +51,26 @@ class Reconciler(
 
         var scheduled = 0
         var cancelled = 0
+        val liveRules = rules.filter { it.enabled }.associateBy { it.id }
 
-        // Cancel schedules no longer desired (rule change, reset moved, window gone).
+        // Cancel schedules no longer desired (rule change, reset moved, window gone) — except
+        // ones delivery must judge for itself: an alarm already due (Doze can hold it past its
+        // time; cancelling it here would silently drop the reminder), and an at-reset notice
+        // quiet hours are holding past its reset (later evidence may already show the next
+        // period). Delivery re-reads the rule and evidence, so neither can fire wrongly.
         for (entry in active) {
-            if (entry.logicalId !in desired) {
-                alarmScheduler.cancel(entry.requestCode)
-                dao.updateScheduledState(entry.requestCode, "CANCELLED", "superseded by $reason", null)
-                cancelled++
+            if (entry.logicalId in desired) continue
+            val stillWanted = liveRules[entry.ruleId]?.leadMinutes?.contains(entry.leadMinutes) == true
+            val leftForDelivery = stillWanted && entry.windowId in statesById &&
+                (entry.triggerAtEpochSec <= now.epochSecond || heldAtResetNotice(entry, now))
+            if (leftForDelivery) {
+                // Re-arm: a boot or force-stop may have wiped it; a past time fires at once.
+                alarmScheduler.schedule(entry.requestCode, Instant.ofEpochSecond(entry.triggerAtEpochSec))
+                continue
             }
+            alarmScheduler.cancel(entry.requestCode)
+            dao.updateScheduledState(entry.requestCode, "CANCELLED", "superseded by $reason", null)
+            cancelled++
         }
 
         // Create + arm new desired schedules; re-arm surviving ones (boot wipes alarms,
@@ -81,7 +104,14 @@ class Reconciler(
                 if (trigger.shiftedFrom != null) {
                     repo.logEvent(
                         trigger.accountId, trigger.windowId, "quiet_hours_shift",
-                        "A reminder was moved out of quiet hours to ${TimeFormat.untilPhrase(trigger.triggerAt, now)} before reset.",
+                        if (trigger.leadMinutes == AT_RESET_LEAD_MINUTES) {
+                            // Held past the reset, so "before reset" would be false here.
+                            "The reset falls in quiet hours, so its notice will arrive when they end " +
+                                "(${TimeFormat.untilPhrase(trigger.triggerAt, now)})."
+                        } else {
+                            "A reminder was moved out of quiet hours to " +
+                                "${TimeFormat.span(Duration.between(trigger.triggerAt, trigger.resetAt))} before reset."
+                        },
                     )
                 }
             }

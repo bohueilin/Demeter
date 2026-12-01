@@ -4,6 +4,7 @@ import com.demeter.app.DemeterApp
 import com.demeter.app.data.ImportCodec
 import com.demeter.app.data.InboxLedgerEntity
 import com.demeter.app.data.PendingImportEntity
+import com.demeter.app.data.ScreenImporter
 import com.demeter.app.platform.NotificationHelper
 import com.demeter.app.platform.OcrReader
 import com.demeter.domain.model.ConfirmationState
@@ -86,7 +87,8 @@ object ScreenshotInbox {
                 inbox.upsertLedger(ledger("UNREADABLE"))
                 continue
             }
-            val analysis = ScreenAnalysis.analyze(lines, capturedAt, zone)
+            // Null for anything that is not a provider's usage screen — Demeter's own included.
+            val analysis = ScreenImporter.analyze(lines, capturedAt, zone)
             if (analysis == null) {
                 inbox.upsertLedger(ledger("NOT_USAGE"))
                 continue
@@ -107,7 +109,8 @@ object ScreenshotInbox {
                 val record = repo.applyImport(
                     accountId = account.id,
                     windows = analysis.windows,
-                    capturedAt = capturedAt,
+                    // The screen's own "Updated 40 min ago" dates the numbers, not the capture.
+                    capturedAt = analysis.observedAt,
                     source = SourceType.SCREENSHOT,
                     confirmation = ConfirmationState.UNREVIEWED,
                 )
@@ -127,7 +130,7 @@ object ScreenshotInbox {
                         createdAtEpochSec = Instant.now().epochSecond,
                         source = SourceType.SCREENSHOT.name,
                         provider = provider?.name,
-                        capturedAtEpochSec = capturedAt.epochSecond,
+                        capturedAtEpochSec = analysis.observedAt.epochSecond,
                         windowsJson = ImportCodec.encode(analysis.windows),
                         reason = reviewReason,
                     ),

@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.demeter.app.DemeterApp
 import com.demeter.app.data.SampleData
+import com.demeter.app.platform.capture.BridgeInbox
 import com.demeter.app.platform.capture.CaptureJobs
 import com.demeter.app.platform.capture.CapturePass
 import com.demeter.app.platform.capture.CaptureSettings
@@ -456,6 +457,62 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
     fun setAutoReminders(enabled: Boolean) {
         capture.autoReminders = enabled
         captureChanged()
+    }
+
+
+    // ---- Mac bridge ----
+
+    fun chooseBridgeFolder(treeUri: android.net.Uri) {
+        val app = getApplication<DemeterApp>()
+        if (!FolderGrants.persist(app, treeUri)) return
+        capture.bridgeTree?.takeIf { it != treeUri }?.let { FolderGrants.release(app, it) }
+        capture.bridgeTree = treeUri
+        CaptureJobs.schedule(app)
+        captureChanged()
+        viewModelScope.launch {
+            repo.logEvent(null, null, "bridge_folder", "Watching ${FolderGrants.displayPath(treeUri)} for your Mac's snapshots.")
+            CapturePass.run(app, "manual")
+            captureChanged()
+        }
+    }
+
+    suspend fun loadBridgeProposal(): com.demeter.app.bridge.PairingProposal? =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            BridgeInbox.pendingProposal(getApplication(), capture)
+        }
+
+    fun confirmBridgePairing(proposal: com.demeter.app.bridge.PairingProposal) {
+        val app = getApplication<DemeterApp>()
+        viewModelScope.launch {
+            BridgeInbox.confirmPairing(app, proposal)
+            CapturePass.run(app, "manual")
+            captureChanged()
+        }
+    }
+
+    fun unpairBridge(bridgeId: String) {
+        val app = getApplication<DemeterApp>()
+        viewModelScope.launch {
+            BridgeInbox.unpair(app, bridgeId)
+            captureChanged()
+        }
+    }
+
+    fun linkBridgeWindow(unlinked: BridgeInbox.Unlinked, accountId: String) {
+        val app = getApplication<DemeterApp>()
+        viewModelScope.launch {
+            BridgeInbox.link(app, capture, unlinked, accountId)
+            CapturePass.run(app, "manual")
+            captureChanged()
+        }
+    }
+
+    fun linkBridgeWindowToNewAccount(unlinked: BridgeInbox.Unlinked) {
+        viewModelScope.launch {
+            if (!repo.canAddAccount(unlinked.provider)) return@launch
+            val accountId = repo.addAccount(unlinked.provider, unlinked.provider.displayLabel)
+            linkBridgeWindow(unlinked, accountId)
+        }
     }
 
     /** Runs a capture pass now and reports what it did in one plain sentence. */

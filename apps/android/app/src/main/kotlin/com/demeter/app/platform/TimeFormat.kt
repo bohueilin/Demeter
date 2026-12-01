@@ -17,6 +17,13 @@ object TimeFormat {
         return zdt.format(if (hasTime) DATE_TIME else DATE_ONLY)
     }
 
+    /**
+     * A parsed reset as the screen actually stated it: "Oct 31, 2026 · time not shown" when the
+     * screen gave only a day ("resets on October 31", "in 2 days"), never a made-up clock time.
+     */
+    fun parsedResetLabel(target: Instant, timeShown: Boolean, zone: ZoneId = ZoneId.systemDefault()): String =
+        if (timeShown) resetLabel(target, zone) else target.atZone(zone).format(DATE_ONLY) + " · time not shown"
+
     fun untilPhrase(target: Instant, now: Instant = Instant.now()): String {
         val d = Duration.between(now, target)
         if (d.isNegative) return "already passed"

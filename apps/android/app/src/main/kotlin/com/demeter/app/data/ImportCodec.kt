@@ -22,7 +22,9 @@ object ImportCodec {
                         .put("remaining", w.remainingPercent ?: JSONObject.NULL)
                         .put("resetAt", w.resetAt?.epochSecond ?: JSONObject.NULL)
                         .put("resetText", w.resetText ?: JSONObject.NULL)
-                        .put("exhausted", w.exhausted),
+                        .put("exhausted", w.exhausted)
+                        .put("saysUsedOrLeft", w.saysUsedOrLeft)
+                        .put("resetTimeShown", w.resetTimeShown),
                 )
             }
         }.toString()
@@ -39,6 +41,9 @@ object ImportCodec {
                 resetAt = o.longOrNull("resetAt")?.let(Instant::ofEpochSecond),
                 resetText = o.optString("resetText").takeIf { !o.isNull("resetText") && it.isNotBlank() },
                 exhausted = o.optBoolean("exhausted", false),
+                // Entries queued before these flags existed read as the parser's defaults.
+                saysUsedOrLeft = o.optBoolean("saysUsedOrLeft", true),
+                resetTimeShown = o.optBoolean("resetTimeShown", true),
             )
         }
     }.getOrDefault(emptyList())

@@ -153,7 +153,8 @@ private fun PendingCard(
                     w.remainingPercent != null -> "${w.remainingPercent}% left"
                     else -> "remaining not shown"
                 }
-                val reset = w.resetAt?.let { "resets ${TimeFormat.resetLabel(it)}" } ?: w.resetText ?: "no reset time read"
+                val reset = w.resetAt?.let { "resets ${TimeFormat.parsedResetLabel(it, w.resetTimeShown)}" }
+                    ?: w.resetText ?: "no reset time read"
                 Text(
                     "• ${w.label}: $remaining · $reset",
                     style = MaterialTheme.typography.bodySmall,
