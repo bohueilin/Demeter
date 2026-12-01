@@ -92,17 +92,33 @@ object NotificationHelper {
         NotificationManagerCompat.from(context).notify(importTag(importId), CAPTURE_ID, builder.build())
     }
 
-    /** One rolling notification while screenshots wait for a person to look. */
-    fun postNeedsReview(context: Context, newlyQueued: Int) {
+    /**
+     * One rolling notification while screenshots wait for a person to look. [waiting] is how
+     * many wait in all, not just the ones this pass added, since each post replaces the last.
+     */
+    fun postNeedsReview(context: Context, waiting: Int) {
         if (!canPost(context)) return
+        val one = waiting == 1
         val builder = captureBuilder(
             context,
-            title = if (newlyQueued == 1) "A screenshot needs a quick look" else "$newlyQueued screenshots need a quick look",
-            body = "Demeter read it but wasn't sure enough to apply it on its own. One tap in Review.",
+            title = if (one) "A screenshot needs a quick look" else "$waiting screenshots need a quick look",
+            body = if (one) {
+                "Demeter read it but wasn't sure enough to apply it on its own. One tap in Review."
+            } else {
+                "Demeter read them but wasn't sure enough to apply them on its own. One tap each in Review."
+            },
             openIntent = Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_DESTINATION, "review"),
             requestCode = TAG_REVIEW.hashCode(),
         )
         NotificationManagerCompat.from(context).notify(TAG_REVIEW, CAPTURE_ID, builder.build())
+    }
+
+    /** Clears the Review notification once nothing waits there, or once Review is open. */
+    fun cancelNeedsReview(context: Context) = cancel(context, TAG_REVIEW)
+
+    /** Clears the Undo notifications of imports that no longer exist, e.g. with a deleted account. */
+    fun cancelImports(context: Context, importIds: List<String>) {
+        importIds.forEach { cancel(context, importTag(it)) }
     }
 
     fun cancel(context: Context, tag: String) {

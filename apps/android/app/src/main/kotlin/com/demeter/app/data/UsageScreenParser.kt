@@ -39,8 +39,10 @@ object UsageScreenParser {
     private val PCT = Regex("""(\d{1,3})\s*%""")
     private val USED_HINT = Regex("""%\s*u""", RegexOption.IGNORE_CASE)
     private val REMAINING_HINT = Regex("""%\s*(r|l)""", RegexOption.IGNORE_CASE)
+    // At most four digits each: a real reset is never 10,000 days away, and a bigger number
+    // would overflow the date arithmetic. A longer number is simply not read as a reset.
     private val RESET_REL = Regex(
-        """in\s+(?:(\d+)\s*(?:days?|d)\b)?\s*(?:(\d+)\s*(?:hours?|hrs?|h)\b)?\s*(?:(\d+)\s*(?:minutes?|mins?|min|m)\b)?""",
+        """in\s+(?:(\d{1,4})\s*(?:days?|d)\b)?\s*(?:(\d{1,4})\s*(?:hours?|hrs?|h)\b)?\s*(?:(\d{1,4})\s*(?:minutes?|mins?|min|m)\b)?""",
         RegexOption.IGNORE_CASE,
     )
     // "3:50 PM", "11:24 p.m.", "19:18", "3pm". Minutes and am/pm are both optional here, so
@@ -308,8 +310,20 @@ object UsageScreenParser {
 
     private data class Reset(val at: Instant, val timeShown: Boolean)
 
-    /** Null when the line has no reset time Demeter can stand behind. */
-    private fun parseReset(text: String, now: Instant, zone: ZoneId): Reset? {
+    /**
+     * Null when the line has no reset time Demeter can stand behind — including one so far
+     * off it cannot be a date at all, which must never stop the Screenshot Inbox.
+     */
+    private fun parseReset(text: String, now: Instant, zone: ZoneId): Reset? =
+        try {
+            readReset(text, now, zone)
+        } catch (e: java.time.DateTimeException) {
+            null
+        } catch (e: ArithmeticException) {
+            null
+        }
+
+    private fun readReset(text: String, now: Instant, zone: ZoneId): Reset? {
         // Relative: "Resets in 58 min", "in 3 hours 40 minutes".
         if (text.contains("in ", ignoreCase = true)) {
             RESET_REL.find(text)?.let { m ->

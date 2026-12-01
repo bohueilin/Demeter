@@ -56,13 +56,18 @@ class CaptureSettings(context: Context) {
 
     val anyInboxEnabled: Boolean get() = screenshotTree != null || bridgeTree != null
 
-    /** Wipes every capture setting (used by "Delete all data"). Grants are released separately. */
+    /**
+     * Wipes every capture setting (used by "Delete all data"), and the inbox ledger's key with
+     * them, so no ledger row that survives anywhere can be matched to a file. Grants are
+     * released separately.
+     */
     fun clear() {
         prefs.edit()
             .remove(KEY_SCREENSHOT_TREE).remove(KEY_SCREENSHOT_SINCE).remove(KEY_BRIDGE_TREE)
             .remove(KEY_AUTO_APPLY).remove(KEY_LAST_PASS).remove(KEY_LAST_SUMMARY).remove(KEY_BRIDGE_UNLINKED)
             .remove(KEY_AUTO_REMINDERS).remove(KEY_NUDGE_DISMISSED)
             .apply()
+        ScreenshotInbox.forgetLedgerKey()
     }
 
     private companion object {

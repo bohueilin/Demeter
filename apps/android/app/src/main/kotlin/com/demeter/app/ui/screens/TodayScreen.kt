@@ -167,11 +167,22 @@ fun TodayScreen(
         },
     ) { padding ->
         if (accounts.isEmpty()) {
-            EmptyToday(
-                modifier = Modifier.padding(padding),
-                onAddAccount = onAddAccount,
-                onSampleData = { viewModel.seedSamples() },
-            )
+            // With no accounts every usage screenshot waits in Review, so this is exactly
+            // when the way there must not be hidden.
+            Column(Modifier.padding(padding)) {
+                if (pending.isNotEmpty()) {
+                    ReviewBanner(
+                        count = pending.size,
+                        onOpen = onOpenReview,
+                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, top = 16.dp, end = 16.dp),
+                    )
+                }
+                EmptyToday(
+                    modifier = Modifier.weight(1f),
+                    onAddAccount = onAddAccount,
+                    onSampleData = { viewModel.seedSamples() },
+                )
+            }
         } else {
             val windowsByAccount = windows.groupBy { it.accountId }
             val suggestion = DashboardPolicy.suggestedNext(windows, now)

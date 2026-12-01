@@ -1,5 +1,8 @@
 package com.demeter.app.platform.capture
 
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import androidx.room.withTransaction
 import com.demeter.app.DemeterApp
 import com.demeter.app.data.ImportCodec
 import com.demeter.app.data.InboxLedgerEntity
@@ -10,9 +13,15 @@ import com.demeter.app.platform.OcrReader
 import com.demeter.domain.model.ConfirmationState
 import com.demeter.domain.model.SourceType
 import kotlinx.coroutines.flow.first
+import java.security.KeyStore
 import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
+import javax.crypto.KeyGenerator
+import javax.crypto.Mac
+import javax.crypto.SecretKey
+import javax.crypto.spec.SecretKeySpec
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * Watches the Screenshots folder the user granted. Each new image is read on-device; a usage
@@ -26,6 +35,10 @@ object ScreenshotInbox {
 
     /** Bounded per pass so a burst of screenshots cannot pin the CPU; the rest wait a pass. */
     private const val MAX_PER_PASS = 12
+
+    private const val KEYSTORE = "AndroidKeyStore"
+    private const val LEDGER_KEY_ALIAS = "demeter_inbox_ledger"
+    private const val HMAC = "HmacSHA256"
 
     data class Result(
         val checked: Int = 0,
@@ -43,15 +56,52 @@ object ScreenshotInbox {
         }
     }
 
+    // ---- the ledger key ----
+
+    @Volatile private var cachedSecret: ByteArray? = null
+
     /**
-     * Screenshot file names name the app on screen ("Screenshot_…_Chrome.png"), so the ledger
-     * keeps only a one-way hash of the file id — enough to skip a file seen before, without
-     * recording which apps the user screenshots.
+     * Screenshot file names name the app on screen ("Screenshot_…_Chrome.png") and the ledger
+     * stores each file's modified time, so a plain hash of the file id could be reversed by
+     * trying a few names. The ledger keeps an HMAC of the id instead, keyed by a secret only
+     * this install's Android Keystore can produce: the same file always maps to the same row,
+     * but the database alone never says which file that was.
      */
-    internal fun ledgerKey(documentId: String): String =
-        java.security.MessageDigest.getInstance("SHA-256")
-            .digest(documentId.toByteArray(Charsets.UTF_8))
+    internal fun ledgerKey(documentId: String): String = ledgerKey(documentId, ledgerSecret())
+
+    /** The keyed hash itself, separate from the Keystore so it can be tested on its own. */
+    internal fun ledgerKey(documentId: String, secret: ByteArray): String =
+        Mac.getInstance(HMAC).apply { init(SecretKeySpec(secret, HMAC)) }
+            .doFinal(documentId.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
+
+    /**
+     * The HMAC secret, derived once per process from a Keystore key whose material never
+     * leaves the Keystore. Deriving it once keeps a pass over hundreds of files from making
+     * hundreds of Keystore calls; it lives only in memory and goes with the key.
+     */
+    @Synchronized
+    private fun ledgerSecret(): ByteArray = cachedSecret ?: run {
+        val keystore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
+        val key = keystore.getKey(LEDGER_KEY_ALIAS, null) as? SecretKey
+            ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_HMAC_SHA256, KEYSTORE).run {
+                init(KeyGenParameterSpec.Builder(LEDGER_KEY_ALIAS, KeyProperties.PURPOSE_SIGN).build())
+                generateKey()
+            }
+        Mac.getInstance(HMAC).apply { init(key) }.doFinal("demeter inbox ledger v1".toByteArray(Charsets.UTF_8))
+    }.also { cachedSecret = it }
+
+    /**
+     * Forgets the ledger key (inbox turned off, or all data deleted): ledger rows written under
+     * it can never be matched to a file again. A new key is made the next time one is needed.
+     */
+    @Synchronized
+    fun forgetLedgerKey() {
+        cachedSecret = null
+        runCatching { KeyStore.getInstance(KEYSTORE).apply { load(null) }.deleteEntry(LEDGER_KEY_ALIAS) }
+    }
+
+    // ---- one pass ----
 
     suspend fun scan(app: DemeterApp, settings: CaptureSettings): Result {
         val tree = settings.screenshotTree ?: return Result()
@@ -59,20 +109,33 @@ object ScreenshotInbox {
         val children = FolderGrants.list(app, tree) ?: return Result(grantLost = true)
 
         val repo = app.container.repository
-        val inbox = app.container.db.inboxDao()
+        val db = app.container.db
+        val inbox = db.inboxDao()
         val zone = ZoneId.systemDefault()
-        val fresh = children
-            .filter { it.mimeType.startsWith("image/") && it.lastModifiedMs > settings.screenshotSinceMs }
-            .filter { inbox.ledgerEntry(SOURCE, ledgerKey(it.documentId))?.lastModifiedEpochMs != it.lastModifiedMs }
-            .sortedByDescending { it.lastModifiedMs }
+        val fresh = mutableListOf<Pair<FolderGrants.Child, InboxLedgerEntity?>>()
+        for (child in children) {
+            if (!child.mimeType.startsWith("image/") || child.lastModifiedMs <= settings.screenshotSinceMs) continue
+            val seen = inbox.ledgerEntry(SOURCE, ledgerKey(child.documentId))
+            if (seen?.lastModifiedEpochMs == child.lastModifiedMs) continue
+            if (seen != null && seen.outcome != "UNREADABLE") {
+                // Read before and saved over since (cropped, marked up): it holds the numbers it
+                // already gave, and reading it again would date them at the edit. Note the new
+                // modified time and leave it. Only a file Demeter couldn't read is tried again.
+                inbox.upsertLedger(seen.copy(lastModifiedEpochMs = child.lastModifiedMs))
+                continue
+            }
+            fresh += child to seen
+        }
+        val batch = fresh
+            .sortedByDescending { it.first.lastModifiedMs }
             .take(MAX_PER_PASS)
             // Oldest first, so when two screenshots update the same window the newer one wins.
             .reversed()
 
         var imported = 0
         var queued = 0
-        for (child in fresh) {
-            val capturedAt = Instant.ofEpochMilli(child.lastModifiedMs)
+        for ((child, seen) in batch) {
+            val capture = ScreenImporter.captureOf(child.name, child.lastModifiedMs, seen?.lastModifiedEpochMs, zone)
             fun ledger(outcome: String, importId: String? = null) = InboxLedgerEntity(
                 source = SOURCE,
                 documentId = ledgerKey(child.documentId),
@@ -88,7 +151,16 @@ object ScreenshotInbox {
                 continue
             }
             // Null for anything that is not a provider's usage screen — Demeter's own included.
-            val analysis = ScreenImporter.analyze(lines, capturedAt, zone)
+            // One odd screenshot must never stop a pass: with no ledger row, the same failure
+            // would repeat on every pass after it.
+            val analysis = try {
+                ScreenImporter.analyze(lines, capture.at, zone)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                inbox.upsertLedger(ledger("UNREADABLE"))
+                continue
+            }
             if (analysis == null) {
                 inbox.upsertLedger(ledger("NOT_USAGE"))
                 continue
@@ -97,6 +169,7 @@ object ScreenshotInbox {
             val provider = analysis.provider
             val matching = repo.accounts().first().filter { it.provider == provider }
             val reviewReason = analysis.needsReviewBecause ?: when {
+                capture.changedLater -> "This screenshot was saved again after it was taken, so Demeter won't apply it on its own."
                 provider == null -> "Couldn't tell which app this usage screen is from."
                 matching.isEmpty() -> "You don't track a ${provider.displayLabel} account yet."
                 matching.size > 1 -> "You track more than one ${provider.displayLabel} account — which one is this?"
@@ -106,40 +179,51 @@ object ScreenshotInbox {
 
             if (reviewReason == null) {
                 val account = matching.single()
-                val record = repo.applyImport(
-                    accountId = account.id,
-                    windows = analysis.windows,
-                    // The screen's own "Updated 40 min ago" dates the numbers, not the capture.
-                    capturedAt = analysis.observedAt,
-                    source = SourceType.SCREENSHOT,
-                    confirmation = ConfirmationState.UNREVIEWED,
-                )
+                // Evidence and its ledger row land together: a pass stopped in between would
+                // otherwise import the same screenshot again on the next one.
+                val record = db.withTransaction {
+                    repo.applyImport(
+                        accountId = account.id,
+                        windows = analysis.windows,
+                        // The screen's own "Updated 40 min ago" dates the numbers, not the capture.
+                        capturedAt = analysis.observedAt,
+                        source = SourceType.SCREENSHOT,
+                        confirmation = ConfirmationState.UNREVIEWED,
+                    ).also { record ->
+                        // UP_TO_DATE: every window already had newer evidence; nothing to change.
+                        inbox.upsertLedger(if (record != null) ledger("IMPORTED", record.importId) else ledger("UP_TO_DATE"))
+                    }
+                }
                 if (record != null) {
                     imported++
-                    inbox.upsertLedger(ledger("IMPORTED", record.importId))
                     NotificationHelper.postImported(app, record.importId, account.nickname, account.provider, record.summary)
-                } else {
-                    // Every window already had newer evidence; nothing to change.
-                    inbox.upsertLedger(ledger("UP_TO_DATE"))
                 }
             } else {
+                val windows = ScreenImporter.forReview(analysis.windows)
+                if (windows.isEmpty() && provider == null) {
+                    // Nothing a person could apply and no app to name: like any other screenshot.
+                    inbox.upsertLedger(ledger("NOT_USAGE"))
+                    continue
+                }
                 val pendingId = UUID.randomUUID().toString()
-                repo.queueForReview(
-                    PendingImportEntity(
-                        id = pendingId,
-                        createdAtEpochSec = Instant.now().epochSecond,
-                        source = SourceType.SCREENSHOT.name,
-                        provider = provider?.name,
-                        capturedAtEpochSec = analysis.observedAt.epochSecond,
-                        windowsJson = ImportCodec.encode(analysis.windows),
-                        reason = reviewReason,
-                    ),
-                )
+                db.withTransaction {
+                    repo.queueForReview(
+                        PendingImportEntity(
+                            id = pendingId,
+                            createdAtEpochSec = Instant.now().epochSecond,
+                            source = SourceType.SCREENSHOT.name,
+                            provider = provider?.name,
+                            capturedAtEpochSec = analysis.observedAt.epochSecond,
+                            windowsJson = ImportCodec.encode(windows),
+                            reason = reviewReason,
+                        ),
+                    )
+                    inbox.upsertLedger(ledger("NEEDS_REVIEW", pendingId))
+                }
                 queued++
-                inbox.upsertLedger(ledger("NEEDS_REVIEW", pendingId))
             }
         }
-        if (queued > 0) NotificationHelper.postNeedsReview(app, queued)
-        return Result(checked = fresh.size, imported = imported, queued = queued)
+        if (queued > 0) NotificationHelper.postNeedsReview(app, inbox.pendingCount())
+        return Result(checked = batch.size, imported = imported, queued = queued)
     }
 }

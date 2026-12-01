@@ -440,7 +440,14 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
         capture.screenshotTree = null
         CaptureJobs.schedule(app)
         captureChanged()
-        viewModelScope.launch { repo.logEvent(null, null, "capture_disabled", "Screenshot Inbox turned off.") }
+        viewModelScope.launch {
+            // Nothing should be left that could name the screenshots Demeter looked at: their
+            // ledger rows go, and so does the key behind them — unless the Mac bridge still
+            // keys its own file's row with it, which would then read its last snapshot again.
+            container.db.inboxDao().clearLedger(com.demeter.app.platform.capture.ScreenshotInbox.SOURCE)
+            if (capture.bridgeTree == null) com.demeter.app.platform.capture.ScreenshotInbox.forgetLedgerKey()
+            repo.logEvent(null, null, "capture_disabled", "Screenshot Inbox turned off.")
+        }
     }
 
     fun setAutoApply(enabled: Boolean) {
@@ -526,37 +533,46 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Applies a reviewed screenshot to [accountId], as confirmed evidence. */
-    fun applyPending(pendingId: String, accountId: String, onDone: (Boolean) -> Unit = {}) {
-        viewModelScope.launch {
-            val pending = repo.pendingImport(pendingId) ?: return@launch onDone(false)
-            val record = repo.applyImport(
-                accountId = accountId,
-                windows = com.demeter.app.data.ImportCodec.decode(pending.windowsJson),
-                capturedAt = java.time.Instant.ofEpochSecond(pending.capturedAtEpochSec),
-                source = SourceType.SCREENSHOT,
-                confirmation = com.demeter.domain.model.ConfirmationState.INDIVIDUALLY_CONFIRMED,
-            )
-            repo.discardPending(pendingId)
-            container.reconciler.reconcile("inbox")
-            UsageWidget.refresh(getApplication())
-            onDone(record != null)
-        }
+    fun applyPending(
+        pendingId: String,
+        accountId: String,
+        onDone: (com.demeter.app.data.DemeterRepository.ReviewOutcome) -> Unit = {},
+    ) {
+        viewModelScope.launch { finishReview(repo.applyReviewed(pendingId, accountId), onDone) }
     }
 
     /** Creates an account for [provider] from a reviewed screenshot, then applies it there. */
-    fun applyPendingAsNewAccount(pendingId: String, provider: Provider, onDone: (Boolean) -> Unit = {}) {
-        viewModelScope.launch {
-            if (!repo.canAddAccount(provider)) return@launch onDone(false)
-            val accountId = repo.addAccount(provider, provider.displayLabel)
-            applyPending(pendingId, accountId, onDone)
+    fun applyPendingAsNewAccount(
+        pendingId: String,
+        provider: Provider,
+        onDone: (com.demeter.app.data.DemeterRepository.ReviewOutcome) -> Unit = {},
+    ) {
+        viewModelScope.launch { finishReview(repo.applyReviewedAsNewAccount(pendingId, provider), onDone) }
+    }
+
+    private suspend fun finishReview(
+        outcome: com.demeter.app.data.DemeterRepository.ReviewOutcome,
+        onDone: (com.demeter.app.data.DemeterRepository.ReviewOutcome) -> Unit,
+    ) {
+        if (outcome is com.demeter.app.data.DemeterRepository.ReviewOutcome.Applied) {
+            container.reconciler.reconcile("inbox")
+            UsageWidget.refresh(getApplication())
         }
+        clearReviewNotificationIfDone()
+        onDone(outcome)
     }
 
     fun discardPending(pendingId: String) {
         viewModelScope.launch {
             repo.discardPending(pendingId)
             repo.logEvent(null, null, "import_discarded", "A screenshot waiting in Review was discarded.")
+            clearReviewNotificationIfDone()
         }
+    }
+
+    /** "Needs a quick look" must not linger once nothing waits in Review. */
+    private suspend fun clearReviewNotificationIfDone() {
+        if (container.db.inboxDao().pendingCount() == 0) NotificationHelper.cancelNeedsReview(getApplication())
     }
 
     fun logPermissionResult(granted: Boolean) {
