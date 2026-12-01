@@ -264,13 +264,18 @@ internal fun SectionTitle(text: String) {
     Spacer(Modifier.height(8.dp))
 }
 
+/** A check (fine), an amber warning (a risk to act on), or a red error (broken right now). */
 @Composable
-internal fun StatusLine(ok: Boolean, text: String) {
+internal fun StatusLine(ok: Boolean, text: String, warning: Boolean = false) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(
             if (ok) Icons.Filled.CheckCircle else Icons.Filled.Warning,
             contentDescription = null,
-            tint = if (ok) statusColors().healthy else statusColors().urgent,
+            tint = when {
+                ok -> statusColors().healthy
+                warning -> statusColors().useSoon
+                else -> statusColors().urgent
+            },
             modifier = Modifier.size(18.dp),
         )
         Spacer(Modifier.width(8.dp))
@@ -299,7 +304,7 @@ private fun BackgroundSection(context: Context) {
     if (exempt) {
         StatusLine(ok = true, text = "Android won't pause Demeter for being unused")
     } else {
-        StatusLine(ok = false, text = "Android may pause Demeter if you don't open it for a few months")
+        StatusLine(ok = false, warning = true, text = "Android may pause Demeter if you don't open it for a few months")
         Spacer(Modifier.height(8.dp))
         FilledTonalButton(onClick = {
             val intent = Intent(Intent.ACTION_AUTO_REVOKE_PERMISSIONS, Uri.fromParts("package", context.packageName, null))

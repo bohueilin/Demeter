@@ -42,6 +42,16 @@ object ScreenshotInbox {
         }
     }
 
+    /**
+     * Screenshot file names name the app on screen ("Screenshot_…_Chrome.png"), so the ledger
+     * keeps only a one-way hash of the file id — enough to skip a file seen before, without
+     * recording which apps the user screenshots.
+     */
+    internal fun ledgerKey(documentId: String): String =
+        java.security.MessageDigest.getInstance("SHA-256")
+            .digest(documentId.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+
     suspend fun scan(app: DemeterApp, settings: CaptureSettings): Result {
         val tree = settings.screenshotTree ?: return Result()
         if (!FolderGrants.isGranted(app, tree)) return Result(grantLost = true)
@@ -52,7 +62,7 @@ object ScreenshotInbox {
         val zone = ZoneId.systemDefault()
         val fresh = children
             .filter { it.mimeType.startsWith("image/") && it.lastModifiedMs > settings.screenshotSinceMs }
-            .filter { inbox.ledgerEntry(SOURCE, it.documentId)?.lastModifiedEpochMs != it.lastModifiedMs }
+            .filter { inbox.ledgerEntry(SOURCE, ledgerKey(it.documentId))?.lastModifiedEpochMs != it.lastModifiedMs }
             .sortedByDescending { it.lastModifiedMs }
             .take(MAX_PER_PASS)
             // Oldest first, so when two screenshots update the same window the newer one wins.
@@ -64,7 +74,7 @@ object ScreenshotInbox {
             val capturedAt = Instant.ofEpochMilli(child.lastModifiedMs)
             fun ledger(outcome: String, importId: String? = null) = InboxLedgerEntity(
                 source = SOURCE,
-                documentId = child.documentId,
+                documentId = ledgerKey(child.documentId),
                 lastModifiedEpochMs = child.lastModifiedMs,
                 processedAtEpochSec = Instant.now().epochSecond,
                 outcome = outcome,
