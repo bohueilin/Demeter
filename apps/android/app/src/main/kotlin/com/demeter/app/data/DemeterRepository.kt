@@ -313,8 +313,8 @@ class DemeterRepository(
         // Listing the copies too keeps this reading out of every window's reset history.
         inbox.upsertImportRecord(record.copy(undone = true, evidenceRowIdsCsv = takenBack.sorted().joinToString(",")))
         val message = when {
-            kept == 0 -> "Automatic import undone: ${record.summary}."
-            else -> "Automatic import partly undone: ${record.summary}. " +
+            kept == 0 -> "Screenshot update undone: ${record.summary}."
+            else -> "Screenshot update partly undone: ${record.summary}. " +
                 "$kept window${if (kept == 1) "" else "s"} kept the newer numbers recorded since."
         }
         logEvent(record.accountId, null, "import_undone", message)
