@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import com.demeter.app.platform.NotificationHelper
 import com.demeter.app.platform.TimeFormat
 import com.demeter.app.ui.DemeterViewModel
+import com.demeter.domain.model.CadenceKind
 import com.demeter.domain.model.CapacityState
 import com.demeter.domain.model.WindowState
 import com.demeter.domain.reminder.AT_RESET_LEAD_MINUTES
@@ -65,7 +66,11 @@ import com.demeter.domain.reminder.ReminderRule
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.UUID
+
+/** Matches the reminder notification's day for a reset the screen gave only by date. */
+private val PREVIEW_RESET_DAY: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE, MMM d")
 
 /**
  * Order per the accepted design: timing first, then evidence policy, then
@@ -301,18 +306,31 @@ fun ReminderEditorScreen(
                         } else {
                             val raw = state ?: return@Column
                             val rule = buildRule().copy(enabled = true)
+                            // Worded as the notification will be: a reset the screen gave only by
+                            // date has no countdown, just its day.
+                            val resetPhrase = if (w.resetTimeShown) {
+                                TimeFormat.untilPhrase(resetAt, now)
+                            } else {
+                                "on " + PREVIEW_RESET_DAY.format(resetAt.atZone(zone))
+                            }
                             when (val d = ReminderPolicy.evaluateAtDelivery(rule, raw.window, raw.cadence, resetAt, previewLead, previewAt, zone)) {
                                 is DeliveryDecision.Deliver -> {
                                     val remaining = (w.capacity as? CapacityState.Known)?.remainingPercent
                                     val title = when (d.intent) {
-                                        ReminderIntent.ALLOWANCE -> "${remaining}% left · resets ${TimeFormat.untilPhrase(resetAt, now)}"
+                                        ReminderIntent.ALLOWANCE -> "${remaining}% left · resets $resetPhrase"
                                         ReminderIntent.CHECK_USAGE ->
                                             if (remaining != null) {
-                                                "Resets ${TimeFormat.untilPhrase(resetAt, now)} — you had $remaining% left as of ${TimeFormat.agoPhrase(d.asOf, now)}"
+                                                "Resets $resetPhrase — you had $remaining% left as of ${TimeFormat.agoPhrase(d.asOf, now)}"
                                             } else {
-                                                "Resets ${TimeFormat.untilPhrase(resetAt, now)} — check what remains"
+                                                "Resets $resetPhrase — check what remains"
                                             }
-                                        ReminderIntent.RESET_HAPPENED -> "${w.label} has reset — your allowance is back"
+                                        // A period that starts on first use is not "back" on its own;
+                                        // the notification says so, and the preview must not promise more.
+                                        ReminderIntent.RESET_HAPPENED -> if (raw.cadence.kind == CadenceKind.STARTS_ON_USE) {
+                                            "${w.label} period ended — a fresh allowance starts the next time you use it"
+                                        } else {
+                                            "${w.label} has reset — your allowance is back"
+                                        }
                                     }
                                     Text("🔔 $title", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                                 }
