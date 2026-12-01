@@ -16,6 +16,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Duration
 import java.time.Instant
+import java.time.ZoneId
 
 class CadencePolicyTest {
 
@@ -251,5 +252,25 @@ class CadencePolicyTest {
     @Test
     fun `a skipped week is not a miss for a documented anchor`() {
         assertEquals(documentedWeekly, cadence(Provider.ANTHROPIC, history = resets(days(0), days(14), days(35))))
+    }
+
+    // ---- date-only readings ----
+
+    @Test
+    fun `date-only weekly resets stay learned across a daylight saving change`() {
+        // "Resets on October 17 / 24 / 31 / November 7 / 14", each stored as local midnight. US
+        // daylight saving ends Nov 1, so midnight moves from 07:00 to 08:00 UTC between them.
+        val la = ZoneId.of("America/Los_Angeles")
+        val readings = listOf("2026-10-17T07:00:00Z", "2026-10-24T07:00:00Z", "2026-10-31T07:00:00Z", "2026-11-07T08:00:00Z", "2026-11-14T08:00:00Z")
+            .map(Instant::parse)
+        val muse = window().copy(resetAt = readings.last(), resetTimeShown = false)
+        assertEquals(learnedWeekly, CadencePolicy.cadenceFor(Provider.MUSE, muse, readings.take(4), la))
+        assertEquals(learnedWeekly, CadencePolicy.cadenceFor(Provider.MUSE, muse, readings, la))
+        // A day off is still a miss.
+        val dayLate = readings.take(3) + Instant.parse("2026-11-08T08:00:00Z")
+        assertEquals(ResetCadence.UNKNOWN, CadencePolicy.cadenceFor(Provider.MUSE, muse, dayLate, la))
+        // Readings that showed a time keep exact arithmetic, where an hour is a real move.
+        val timed = window().copy(resetAt = readings.last())
+        assertEquals(ResetCadence.UNKNOWN, CadencePolicy.cadenceFor(Provider.MUSE, timed, readings.take(4), la))
     }
 }

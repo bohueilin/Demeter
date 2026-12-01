@@ -20,7 +20,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         BridgePairingEntity::class,
         BridgeWindowLinkEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class DemeterDb : RoomDatabase() {
@@ -67,9 +67,20 @@ abstract class DemeterDb : RoomDatabase() {
             }
         }
 
+        /**
+         * v3 records whether the screen showed the reset's time. Additive: every earlier row
+         * becomes "time shown" (1), which is what Demeter assumed when it was written. SQL
+         * mirrors Room's generated column, default included.
+         */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `window_evidence` ADD COLUMN `resetTimeShown` INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+
         fun build(context: Context): DemeterDb =
             Room.databaseBuilder(context, DemeterDb::class.java, "demeter.db")
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
     }
 }

@@ -12,10 +12,13 @@ import com.demeter.domain.model.UsageWindow
 import com.demeter.domain.model.WindowKind
 import com.demeter.domain.model.WindowState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Duration
 import java.time.Instant
+import java.time.ZoneId
 
 class CyclePolicyTest {
 
@@ -143,5 +146,50 @@ class CyclePolicyTest {
     fun `no shift is reported for a cadence that does not project`() {
         assertNull(CyclePolicy.anchorShift(reset, ResetCadence.UNKNOWN, reset.plus(Duration.ofHours(3))))
         assertNull(CyclePolicy.anchorShift(reset, startsOnUse, reset.plus(Duration.ofHours(3))))
+    }
+
+    // ---- date-only resets: "resets on October 31", stored as that day's local midnight ----
+
+    private val la: ZoneId = ZoneId.of("America/Los_Angeles") // daylight saving ends Sun Nov 1, 2026
+    private val oct31: Instant = Instant.parse("2026-10-31T07:00:00Z") // 00:00 PDT
+    private val nov7: Instant = Instant.parse("2026-11-07T08:00:00Z") // 00:00 PST
+
+    private fun dateOnly(resetAt: Instant = oct31) = window(resetAt = resetAt).copy(resetTimeShown = false)
+
+    @Test
+    fun `a date-only reset has passed only once its local day is over`() {
+        val w = dateOnly()
+        val afternoon = Instant.parse("2026-10-31T20:00:00Z") // 1 PM on the reset day
+        assertFalse(w.resetHasPassed(afternoon, la))
+        assertEquals(w, CyclePolicy.current(w, learned, afternoon, la))
+        val endOfDay = Instant.parse("2026-11-01T07:00:00Z")
+        assertEquals(endOfDay, w.resetCertainBy(la))
+        assertFalse(w.resetHasPassed(endOfDay.minusSeconds(1), la))
+        assertTrue(w.resetHasPassed(endOfDay, la))
+        // A reading with a time is passed at that time, as before.
+        assertTrue(window(resetAt = oct31).resetHasPassed(oct31, la))
+    }
+
+    @Test
+    fun `a date-only reset projects by calendar weeks so daylight saving never moves it off midnight`() {
+        val projected = CyclePolicy.current(dateOnly(), learned, Instant.parse("2026-11-02T12:00:00Z"), la)
+        assertEquals(nov7, projected.resetAt)
+        assertEquals(Projection(oct31, 1, CadenceBasis.LEARNED), projected.projection)
+        assertFalse(projected.resetTimeShown)
+        // The projected reset day is still the current cycle; the next day rolls on.
+        assertEquals(nov7, CyclePolicy.current(dateOnly(), learned, Instant.parse("2026-11-08T07:59:59Z"), la).resetAt)
+        assertEquals(nov7.plus(week), CyclePolicy.current(dateOnly(), learned, Instant.parse("2026-11-08T08:00:00Z"), la).resetAt)
+        // Eight unobserved cycles at most, as for a timed reset.
+        val lastDay = Instant.parse("2026-12-26T20:00:00Z") // Dec 26 is eight weeks after Oct 31
+        assertEquals(8, CyclePolicy.current(dateOnly(), learned, lastDay, la).projection!!.cyclesAhead)
+        assertEquals(dateOnly(), CyclePolicy.current(dateOnly(), learned, lastDay.plus(Duration.ofDays(1)), la))
+    }
+
+    @Test
+    fun `date-only readings a calendar week apart are not a shift across daylight saving`() {
+        assertNull(CyclePolicy.anchorShift(oct31, learned, nov7, dateOnly = true, zone = la))
+        assertEquals(Duration.ofDays(1), CyclePolicy.anchorShift(oct31, learned, nov7.plus(Duration.ofDays(1)), dateOnly = true, zone = la))
+        // Readings that showed a time keep exact arithmetic: there the hour is real.
+        assertEquals(Duration.ofHours(1), CyclePolicy.anchorShift(oct31, learned, nov7, zone = la))
     }
 }

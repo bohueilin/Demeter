@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.demeter.app.DemeterApp
+import com.demeter.app.platform.widget.UsageWidget
 import com.demeter.domain.reminder.DeliveryDecision
 import com.demeter.domain.reminder.ReminderPolicy
 import kotlinx.coroutines.CoroutineScope
@@ -11,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.time.Duration
 import java.time.Instant
+import java.time.ZoneId
 
 /**
  * Fired by AlarmManager. Does bounded local work only: re-evaluates full eligibility
@@ -34,6 +36,9 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 deliver(app, requestCode)
+                // A reminder alarm often marks a reset, the moment the widget's figure stops
+                // being current: redraw it now rather than at its next periodic refresh.
+                UsageWidget.refresh(app)
             } catch (t: Throwable) {
                 // A delivery failure must never crash the process; record it so the
                 // audit trail stays honest instead of silently losing a reminder.
@@ -53,6 +58,7 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
         val repo = app.container.repository
         val dao = repo.reminderDao
         val now = Instant.now()
+        val zone = ZoneId.systemDefault()
 
         val entry = dao.scheduledByRequestCode(requestCode) ?: return
         if (entry.state != "SCHEDULED") return
@@ -75,6 +81,7 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
             expectedResetAt = Instant.ofEpochSecond(entry.resetAtEpochSec),
             leadMinutes = entry.leadMinutes,
             now = now,
+            zone = zone,
         )
 
         when (decision) {

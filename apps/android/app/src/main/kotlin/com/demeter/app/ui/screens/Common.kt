@@ -57,6 +57,7 @@ import com.demeter.domain.model.WindowKind
 import com.demeter.app.ui.theme.statusColors
 import kotlinx.coroutines.delay
 import java.time.Instant
+import java.time.ZoneId
 
 /** Shared 30-second clock so countdowns and freshness labels stay honest on screen. */
 @Composable
@@ -75,8 +76,9 @@ fun usageBadge(axis: UsageAxis, window: UsageWindow, now: Instant): AxisBadge {
     return when (axis) {
         UsageAxis.HEALTHY -> AxisBadge("Healthy", colors.healthy, Icons.Filled.Check)
         UsageAxis.USE_SOON -> AxisBadge("Use soon", colors.useSoon, Icons.Filled.Schedule)
+        // Urgent with a reset behind `now` is a date-only reset whose day has begun.
         UsageAxis.URGENT -> AxisBadge(
-            "Use it — resets ${window.resetAt?.let { TimeFormat.untilPhrase(it, now) } ?: "soon"}",
+            "Use it — resets ${window.resetAt?.let { if (it.isAfter(now)) TimeFormat.untilPhrase(it, now) else "today" } ?: "soon"}",
             colors.urgent,
             Icons.Filled.PriorityHigh,
         )
@@ -123,9 +125,13 @@ fun Badge(badge: AxisBadge, modifier: Modifier = Modifier) {
     }
 }
 
-/** A reset in the past means the recorded figure describes a cycle that has already ended. */
+/**
+ * A reset in the past means the recorded figure describes a cycle that has already ended. A
+ * reset the screen gave only by date counts as passed once that local day is over, not at its
+ * midnight: until then it may still be hours away.
+ */
 fun resetPassed(window: UsageWindow, now: Instant): Boolean =
-    window.resetAt?.let { !it.isAfter(now) } == true
+    window.resetHasPassed(now, ZoneId.systemDefault())
 
 /** How full a ring may be drawn: null (track only) when the figure is unknown or out of date. */
 fun ringPercent(window: UsageWindow, now: Instant): Int? {
@@ -150,8 +156,15 @@ fun primaryMetric(window: UsageWindow, now: Instant): Pair<String, String> {
         is com.demeter.domain.model.CapacityState.Exhausted ->
             "0%" to "left"
 
-        is com.demeter.domain.model.CapacityState.UnknownLimit ->
-            (window.resetAt?.let { TimeFormat.untilPhrase(it, now).removePrefix("in ") } ?: "—") to "until reset"
+        is com.demeter.domain.model.CapacityState.UnknownLimit -> {
+            val resetAt = window.resetAt
+            when {
+                resetAt == null -> "—" to "until reset"
+                // A date-only reset whose day has begun: there is no countdown to show.
+                !resetAt.isAfter(now) -> "Today" to "resets"
+                else -> TimeFormat.untilPhrase(resetAt, now).removePrefix("in ") to "until reset"
+            }
+        }
     }
 }
 

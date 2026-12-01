@@ -412,6 +412,72 @@ class ReminderPolicyTest {
         )
     }
 
+    // ---- date-only resets: "Weekly limit resets on October 31" ----
+
+    private val la: ZoneId = ZoneId.of("America/Los_Angeles") // daylight saving ends Sun Nov 1, 2026
+    private val oct31: Instant = Instant.parse("2026-10-31T07:00:00Z") // 00:00 PDT, the earliest it can mean
+    private val endOfOct31: Instant = Instant.parse("2026-11-01T07:00:00Z")
+    private val defaultLeads = listOf(24 * 60, AT_RESET_LEAD_MINUTES)
+
+    private fun museWeekly() =
+        weekly(capacity = CapacityState.Known(63), resetAt = oct31, observedAt = Instant.parse("2026-10-27T19:00:00Z"))
+            .copy(resetTimeShown = false)
+
+    @Test
+    fun `a date-only reset warns from its earliest moment but its notice waits for the day to end`() {
+        val triggers = ReminderPolicy.desiredTriggers(rule(leads = defaultLeads), museWeekly(), ResetCadence.UNKNOWN, Instant.parse("2026-10-28T19:00:00Z"), la)
+        assertEquals(listOf(oct31.minus(Duration.ofDays(1)), endOfOct31), triggers.map { it.triggerAt })
+        assertTrue(triggers.all { it.resetAt == oct31 })
+        // Reconciling during Oct 31 keeps the notice for the end of the day.
+        val during = ReminderPolicy.desiredTriggers(rule(leads = defaultLeads), museWeekly(), ResetCadence.UNKNOWN, Instant.parse("2026-10-31T20:00:00Z"), la)
+        assertEquals(listOf("demeter:acct1:win1:${oct31.epochSecond}:0"), during.map { it.logicalId })
+        assertEquals(endOfOct31, during.single().triggerAt)
+        // Quiet hours hold it to the morning after, still within twelve hours of the day's end.
+        val quiet = rule(leads = defaultLeads, quietStart = 22 * 60, quietEnd = 7 * 60)
+        val held = ReminderPolicy.desiredTriggers(quiet, museWeekly(), ResetCadence.UNKNOWN, Instant.parse("2026-11-01T09:00:00Z"), la)
+        assertEquals(listOf(Instant.parse("2026-11-01T15:00:00Z")), held.map { it.triggerAt }) // 07:00 PST
+        assertEquals(endOfOct31, held.single().shiftedFrom)
+    }
+
+    @Test
+    fun `a date-only at-reset notice never says it has reset before that day is over`() {
+        val w = museWeekly()
+        val early = ReminderPolicy.evaluateAtDelivery(rule(), w, ResetCadence.UNKNOWN, oct31, AT_RESET_LEAD_MINUTES, oct31.plusSeconds(5), la)
+        assertEquals("not_yet", suppressReason(early))
+        val atDayEnd = ReminderPolicy.evaluateAtDelivery(rule(), w, ResetCadence.UNKNOWN, oct31, AT_RESET_LEAD_MINUTES, endOfOct31, la)
+        assertEquals(ReminderIntent.RESET_HAPPENED, (atDayEnd as DeliveryDecision.Deliver).intent)
+        // Twelve hours after the day ended it is noise, as for a timed reset.
+        val late = endOfOct31.plus(Duration.ofHours(12)).plusSeconds(1)
+        assertEquals("too_late", suppressReason(ReminderPolicy.evaluateAtDelivery(rule(), w, ResetCadence.UNKNOWN, oct31, AT_RESET_LEAD_MINUTES, late, la)))
+        // A screen read that day already showing next week's reset proves it happened.
+        val nextWeek = w.copy(resetAt = oct31.plus(week), observedAt = Instant.parse("2026-10-31T18:00:00Z"))
+        val proven = ReminderPolicy.evaluateAtDelivery(rule(), nextWeek, ResetCadence.UNKNOWN, oct31, AT_RESET_LEAD_MINUTES, Instant.parse("2026-10-31T19:00:00Z"), la)
+        assertEquals(ReminderIntent.RESET_HAPPENED, (proven as DeliveryDecision.Deliver).intent)
+    }
+
+    @Test
+    fun `a late warning on a date-only reset day does not claim the reset happened`() {
+        val d = ReminderPolicy.evaluateAtDelivery(rule(), museWeekly(), ResetCadence.UNKNOWN, oct31, 24 * 60, oct31.plus(Duration.ofHours(2)), la)
+        val suppress = d as DeliveryDecision.Suppress
+        assertEquals("reset_passed", suppress.reasonCode)
+        assertEquals("The reset day has already begun.", suppress.reason)
+    }
+
+    @Test
+    fun `projected date-only cycles keep their calendar day across daylight saving`() {
+        val learned = ResetCadence(CadenceKind.FIXED_ANCHOR, week, CadenceBasis.LEARNED)
+        val nov7 = Instant.parse("2026-11-07T08:00:00Z") // 00:00 PST
+        val nov2 = Instant.parse("2026-11-02T12:00:00Z")
+        val triggers = ReminderPolicy.desiredTriggers(rule(leads = defaultLeads), museWeekly(), learned, nov2, la)
+        assertEquals(listOf(Instant.parse("2026-11-06T08:00:00Z"), Instant.parse("2026-11-08T08:00:00Z")), triggers.map { it.triggerAt })
+        assertTrue(triggers.all { it.resetAt == nov7 })
+        // Both deliver as planned: the warning for the projected cycle, the notice once Nov 7 is over.
+        val warning = ReminderPolicy.evaluateAtDelivery(rule(), museWeekly(), learned, nov7, 24 * 60, triggers[0].triggerAt, la)
+        assertEquals(ReminderIntent.CHECK_USAGE, (warning as DeliveryDecision.Deliver).intent)
+        val notice = ReminderPolicy.evaluateAtDelivery(rule(), museWeekly(), learned, nov7, AT_RESET_LEAD_MINUTES, triggers[1].triggerAt, la)
+        assertEquals(ReminderIntent.RESET_HAPPENED, (notice as DeliveryDecision.Deliver).intent)
+    }
+
     @Test
     fun `a projectable cadence keeps the allowance logic while the observed reset is ahead`() {
         val w = weekly(resetAt = now.plus(Duration.ofHours(8)), observedAt = now.minus(Duration.ofMinutes(10)))

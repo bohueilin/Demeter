@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import com.demeter.app.platform.NotificationHelper
 import com.demeter.app.platform.TimeFormat
 import com.demeter.app.ui.DemeterViewModel
+import com.demeter.domain.model.CadenceKind
 import com.demeter.domain.model.CapacityState
 import com.demeter.domain.model.WindowState
 import com.demeter.domain.reminder.AT_RESET_LEAD_MINUTES
@@ -64,7 +65,12 @@ import com.demeter.domain.reminder.ReminderPolicy
 import com.demeter.domain.reminder.ReminderRule
 import java.time.Duration
 import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.UUID
+
+/** Matches the reminder notification's day for a reset the screen gave only by date. */
+private val PREVIEW_RESET_DAY: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE, MMM d")
 
 /**
  * Order per the accepted design: timing first, then evidence policy, then
@@ -266,7 +272,7 @@ fun ReminderEditorScreen(
                 Column(Modifier.weight(1f)) {
                     Text("Quiet hours 22:00 – 07:00", style = MaterialTheme.typography.bodyMedium)
                     Text(
-                        "Reminders shift to the morning, but never past 15 minutes before the reset.",
+                        "Warnings shift to the morning, but never past 15 minutes before the reset. A reset notice waits until quiet hours end.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -277,9 +283,18 @@ fun ReminderEditorScreen(
             Spacer(Modifier.height(20.dp))
             // Live preview: run the real delivery policy against current evidence.
             window?.let { w ->
+                // An "At reset"-only rule sends nothing but the reset notice, which ignores the
+                // threshold and the unknown-remaining setting: preview that, as it would arrive.
+                val atResetOnly = leads.none { it > 0 } && AT_RESET_LEAD_MINUTES in leads
+                val previewLead = if (atResetOnly) AT_RESET_LEAD_MINUTES else leads.filter { it > 0 }.minOrNull() ?: 60
+                val zone = ZoneId.systemDefault()
+                val previewAt = if (atResetOnly) maxOf(now, w.resetCertainBy(zone) ?: now) else now
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
                     Column(Modifier.padding(12.dp)) {
-                        Text("If a reminder fired right now", style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            if (atResetOnly) "When the reset notice arrives" else "If a reminder fired right now",
+                            style = MaterialTheme.typography.labelMedium,
+                        )
                         Spacer(Modifier.height(6.dp))
                         val resetAt = w.resetAt
                         if (resetAt == null) {
@@ -289,20 +304,33 @@ fun ReminderEditorScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         } else {
-                            val previewLead = leads.filter { it > 0 }.minOrNull() ?: 60
                             val raw = state ?: return@Column
-                            when (val d = ReminderPolicy.evaluateAtDelivery(buildRule().copy(enabled = true), raw.window, raw.cadence, resetAt, previewLead, now)) {
+                            val rule = buildRule().copy(enabled = true)
+                            // Worded as the notification will be: a reset the screen gave only by
+                            // date has no countdown, just its day.
+                            val resetPhrase = if (w.resetTimeShown) {
+                                TimeFormat.untilPhrase(resetAt, now)
+                            } else {
+                                "on " + PREVIEW_RESET_DAY.format(resetAt.atZone(zone))
+                            }
+                            when (val d = ReminderPolicy.evaluateAtDelivery(rule, raw.window, raw.cadence, resetAt, previewLead, previewAt, zone)) {
                                 is DeliveryDecision.Deliver -> {
                                     val remaining = (w.capacity as? CapacityState.Known)?.remainingPercent
                                     val title = when (d.intent) {
-                                        ReminderIntent.ALLOWANCE -> "${remaining}% left · resets ${TimeFormat.untilPhrase(resetAt, now)}"
+                                        ReminderIntent.ALLOWANCE -> "${remaining}% left · resets $resetPhrase"
                                         ReminderIntent.CHECK_USAGE ->
                                             if (remaining != null) {
-                                                "Resets ${TimeFormat.untilPhrase(resetAt, now)} — you had $remaining% left as of ${TimeFormat.agoPhrase(d.asOf, now)}"
+                                                "Resets $resetPhrase — you had $remaining% left as of ${TimeFormat.agoPhrase(d.asOf, now)}"
                                             } else {
-                                                "Resets ${TimeFormat.untilPhrase(resetAt, now)} — check what remains"
+                                                "Resets $resetPhrase — check what remains"
                                             }
-                                        ReminderIntent.RESET_HAPPENED -> "${w.label} has reset — your allowance is back"
+                                        // A period that starts on first use is not "back" on its own;
+                                        // the notification says so, and the preview must not promise more.
+                                        ReminderIntent.RESET_HAPPENED -> if (raw.cadence.kind == CadenceKind.STARTS_ON_USE) {
+                                            "${w.label} period ended — a fresh allowance starts the next time you use it"
+                                        } else {
+                                            "${w.label} has reset — your allowance is back"
+                                        }
                                     }
                                     Text("🔔 $title", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                                 }

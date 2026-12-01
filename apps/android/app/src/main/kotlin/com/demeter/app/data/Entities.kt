@@ -1,5 +1,6 @@
 package com.demeter.app.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -32,6 +33,12 @@ data class WindowEvidenceEntity(
     val confirmation: String,
     val note: String?,
     val deleted: Boolean = false,
+    /**
+     * False when the screen gave only the reset's date: resetAtEpochSec is then that day's
+     * local midnight, the earliest it can be. Rows from before v3 showed a time or were typed in.
+     */
+    @ColumnInfo(defaultValue = "1")
+    val resetTimeShown: Boolean = true,
 )
 
 @Entity(tableName = "reminder_rules", indices = [Index(value = ["windowId"], unique = true)])

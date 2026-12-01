@@ -123,6 +123,24 @@ interface ReminderDao {
     @Query("UPDATE scheduled_reminders SET state = :state, reason = :reason, deliveredAtEpochSec = :deliveredAt WHERE requestCode = :requestCode")
     suspend fun updateScheduledState(requestCode: Long, state: String, reason: String?, deliveredAt: Long?)
 
+    /**
+     * Schedules a reminder again that was cancelled before it ever reached the user. Returns
+     * the number of rows changed: 0 when [logicalId] was delivered, suppressed or blocked.
+     */
+    @Query(
+        """UPDATE scheduled_reminders SET state = 'SCHEDULED', reason = NULL, deliveredAtEpochSec = NULL,
+           ruleId = :ruleId, triggerAtEpochSec = :triggerAt, resetAtEpochSec = :resetAt, shiftedFromEpochSec = :shiftedFrom
+           WHERE logicalId = :logicalId AND state = 'CANCELLED'""",
+    )
+    suspend fun reviveCancelled(logicalId: String, ruleId: String, triggerAt: Long, resetAt: Long, shiftedFrom: Long?): Int
+
+    /** Moves a still-scheduled reminder to the time the policy now plans for it. */
+    @Query(
+        """UPDATE scheduled_reminders SET triggerAtEpochSec = :triggerAt, shiftedFromEpochSec = :shiftedFrom
+           WHERE requestCode = :requestCode AND state = 'SCHEDULED'""",
+    )
+    suspend fun retimeScheduled(requestCode: Long, triggerAt: Long, shiftedFrom: Long?)
+
     @Query("SELECT * FROM scheduled_reminders WHERE accountId = :accountId ORDER BY triggerAtEpochSec DESC LIMIT 20")
     fun scheduledForAccount(accountId: String): Flow<List<ScheduledReminderEntity>>
 

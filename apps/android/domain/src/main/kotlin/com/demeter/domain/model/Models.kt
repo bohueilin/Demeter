@@ -2,6 +2,7 @@ package com.demeter.domain.model
 
 import java.time.Duration
 import java.time.Instant
+import java.time.ZoneId
 
 /**
  * Providers Demeter tracks. The enum name is persisted, so entries are only ever added.
@@ -86,11 +87,34 @@ data class UsageWindow(
      * learned fixed cadence rolled it forward. Projected windows never carry a percentage.
      */
     val projection: Projection? = null,
+    /**
+     * False when the screen gave the reset's date but not its time ("resets on October 31").
+     * [resetAt] is then the earliest the reset can be, local midnight, and the reset may come
+     * at any moment of that local day.
+     */
+    val resetTimeShown: Boolean = true,
 ) {
     val effectiveDuration: Duration? get() = windowDuration ?: kind.defaultDuration
+
+    /**
+     * When the reset has surely happened: the reset itself, or for a date-only reading the end
+     * of that local day. Warnings still count down to [resetAt], the earliest it can be; only
+     * "it has reset" waits for this.
+     */
+    fun resetCertainBy(zone: ZoneId): Instant? = resetAt?.let { resetCertainBy(it, resetTimeShown, zone) }
+
+    /** True once the recorded figure surely belongs to a cycle that has ended. */
+    fun resetHasPassed(now: Instant, zone: ZoneId): Boolean = resetCertainBy(zone)?.isAfter(now) == false
 }
 
-/** A window's latest evidence plus how its reset recurs; `at(now)` is what screens show. */
+internal fun resetCertainBy(resetAt: Instant, timeShown: Boolean, zone: ZoneId): Instant =
+    if (timeShown) resetAt else resetAt.atZone(zone).toLocalDate().plusDays(1).atStartOfDay(zone).toInstant()
+
+/**
+ * A window's latest evidence plus how its reset recurs; `at(now)` is what screens show. The
+ * zone only matters for a date-only reset, which is a calendar day on this device.
+ */
 data class WindowState(val window: UsageWindow, val cadence: ResetCadence) {
-    fun at(now: Instant): UsageWindow = CyclePolicy.current(window, cadence, now)
+    fun at(now: Instant, zone: ZoneId = ZoneId.systemDefault()): UsageWindow =
+        CyclePolicy.current(window, cadence, now, zone)
 }
