@@ -260,6 +260,9 @@ interface BridgeDao {
     @Query("SELECT * FROM bridge_window_links WHERE windowKey = :windowKey")
     suspend fun link(windowKey: String): BridgeWindowLinkEntity?
 
+    @Query("DELETE FROM bridge_window_links WHERE windowKey = :windowKey")
+    suspend fun deleteLink(windowKey: String)
+
     @Query("DELETE FROM bridge_window_links WHERE bridgeId = :bridgeId")
     suspend fun deleteLinksFor(bridgeId: String)
 

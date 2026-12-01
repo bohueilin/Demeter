@@ -266,8 +266,9 @@ internal fun BridgeSection(viewModel: DemeterViewModel) {
                     provider = question.provider,
                     choices = choicesFor(question),
                     current = BridgeInbox.LinkTarget(link.accountId, link.windowId, ""),
+                    stateKey = link,
                     onLink = {
-                        viewModel.linkBridgeWindow(question, it)
+                        viewModel.linkBridgeWindow(question, it, seen = link)
                         changing = null
                     },
                     onCancel = { changing = null },
@@ -300,7 +301,10 @@ internal fun BridgeSection(viewModel: DemeterViewModel) {
             provider = q.provider,
             choices = choicesFor(q),
             current = null,
-            onLink = { viewModel.linkBridgeWindow(q, it) },
+            // Answered once per reading of the questions: the answer's save bumps [version],
+            // which drops this question — or, if the answer no longer applied, asks it afresh.
+            stateKey = q.windowKey to version,
+            onLink = { viewModel.linkBridgeWindow(q, it, seen = null) },
         )
     }
 }
@@ -315,14 +319,17 @@ private fun LinkPicker(
     provider: Provider,
     choices: List<BridgeInbox.LinkTarget>,
     current: BridgeInbox.LinkTarget?,
+    stateKey: Any,
     onLink: (BridgeInbox.LinkTarget) -> Unit,
     onCancel: (() -> Unit)? = null,
 ) {
-    var picked by remember(choices) {
-        mutableStateOf(current?.let { c -> choices.firstOrNull { it.accountId == c.accountId && it.windowId == c.windowId } })
-    }
+    // Kept per question ([stateKey]), not per list of [choices]: the account an answer adds
+    // changes the choices before the question goes, and must not re-arm the button for a second.
+    var picked by remember(stateKey) { mutableStateOf(current) }
     // One answer per press: a double tap on "a new … account" must not make two accounts.
-    var sent by remember(choices) { mutableStateOf(false) }
+    var sent by remember(stateKey) { mutableStateOf(false) }
+    // The pick as offered now: its wording may have changed, or another window taken it.
+    val selected = picked?.let { p -> choices.firstOrNull { it.accountId == p.accountId && it.windowId == p.windowId } }
     Text(prompt, style = MaterialTheme.typography.bodyMedium)
     Column(Modifier.selectableGroup()) {
         choices.forEach { choice ->
@@ -330,10 +337,10 @@ private fun LinkPicker(
                 Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
-                    .selectable(selected = picked == choice, role = Role.RadioButton, onClick = { picked = choice }),
+                    .selectable(selected = selected == choice, role = Role.RadioButton, onClick = { picked = choice }),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                RadioButton(selected = picked == choice, onClick = null)
+                RadioButton(selected = selected == choice, onClick = null)
                 Spacer(Modifier.width(8.dp))
                 Text(choice.description.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.bodyMedium)
             }
@@ -350,15 +357,15 @@ private fun LinkPicker(
         Button(
             onClick = {
                 // Checked here too: a second tap can land before the disabled state is drawn.
-                val choice = picked
+                val choice = selected
                 if (!sent && choice != null) {
                     sent = true
                     onLink(choice)
                 }
             },
-            enabled = picked != null && !sent,
+            enabled = selected != null && !sent,
         ) {
-            Text(picked?.let { "Link to ${it.description}" } ?: "Link")
+            Text(selected?.let { "Link to ${it.description}" } ?: "Link")
         }
         onCancel?.let { TextButton(onClick = it) { Text("Cancel") } }
     }

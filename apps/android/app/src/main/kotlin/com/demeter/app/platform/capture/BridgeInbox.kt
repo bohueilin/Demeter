@@ -6,6 +6,7 @@ import com.demeter.app.bridge.BridgeWindow
 import com.demeter.app.bridge.OpenResult
 import com.demeter.app.bridge.PairingProposal
 import com.demeter.app.bridge.PinnedBridge
+import com.demeter.app.data.BridgeDao
 import com.demeter.app.data.BridgePairingEntity
 import com.demeter.app.data.BridgeWindowLinkEntity
 import com.demeter.app.data.InboxLedgerEntity
@@ -122,11 +123,11 @@ object BridgeInbox {
     }
 
     /**
-     * The user's answer for where [question]'s window goes — a first answer or a change. Does
-     * nothing if the Mac that reported it is no longer paired, or [target] is no longer offered
-     * (another bridge window took that window meanwhile, or the account limit was reached).
+     * The user's answer for where [question]'s window goes — a first answer ([seen] null) or a
+     * change of the link [seen] the picker showed. Does nothing if the Mac that reported it is no
+     * longer paired, or the answer no longer applies ([answerApplies]).
      */
-    suspend fun link(app: DemeterApp, settings: CaptureSettings, question: Unlinked, target: LinkTarget) {
+    suspend fun link(app: DemeterApp, settings: CaptureSettings, question: Unlinked, target: LinkTarget, seen: BridgeWindowLinkEntity?) {
         val dao = app.container.db.bridgeDao()
         val repo = app.container.repository
         val pairing = dao.pairing(question.bridgeId) ?: return
@@ -134,7 +135,7 @@ object BridgeInbox {
             question, repo.accounts().first(), repo.latestWindowsOnce(), dao.linksOnce(),
             canAddAccount = repo.canAddAccount(question.provider),
         )
-        if (offered.none { it.accountId == target.accountId && it.windowId == target.windowId }) return
+        if (!answerApplies(seen, dao.link(question.windowKey), target, offered)) return
         val accountId = target.accountId ?: repo.addAccount(question.provider, question.provider.displayLabel)
         saveLink(app, question, accountId, target.windowId)
         settings.bridgeUnlinkedJson = encodeUnlinked(
@@ -146,6 +147,15 @@ object BridgeInbox {
         dao.rewindSeq(pairing.bridgeId)
         app.container.db.inboxDao().clearLedger(SOURCE)
     }
+
+    /**
+     * Whether an answer still applies: the window's link is still the one the question was asked
+     * about ([seen]; null for a first answer), and [target] is still offered (another bridge
+     * window may have taken that window, or the account limit been reached). A second answer to
+     * a question already answered — a tap while the first was being saved — changes nothing.
+     */
+    fun answerApplies(seen: BridgeWindowLinkEntity?, current: BridgeWindowLinkEntity?, target: LinkTarget, offered: List<LinkTarget>): Boolean =
+        current == seen && offered.any { it.accountId == target.accountId && it.windowId == target.windowId }
 
     suspend fun scan(app: DemeterApp, settings: CaptureSettings): Result {
         val tree = settings.bridgeTree ?: return Result()
@@ -188,6 +198,13 @@ object BridgeInbox {
             is OpenResult.Accepted -> {
                 val snapshot = opened.snapshot
                 val pairing = pairings.first { it.bridgeId == snapshot.bridgeId }
+                for (dropped in dropDuplicateLinks(dao)) {
+                    app.container.repository.logEvent(
+                        dropped.accountId, dropped.windowId, "bridge_unlinked",
+                        "Your Mac's ${questionFor(dropped)?.label ?: "window"} no longer updates ${dropped.label}; " +
+                            "another of its windows does.",
+                    )
+                }
                 // Two windows of one provider and length (Claude's all-models and Fable weeks)
                 // could each pass for the account's window of that length: neither is placed alone.
                 val perKind = snapshot.windows.groupingBy { it.provider to kindFor(it.windowMinutes) }.eachCount()
@@ -243,7 +260,7 @@ object BridgeInbox {
             w.windowKey, w.provider, labelFor(w.collector, w.provider, w.limitId, w.windowMinutes),
             w.windowMinutes, pairing.bridgeId,
         )
-        val link = dao.link(w.windowKey) ?: autoLink(app, question, ambiguous)
+        val link = linkFedBy(dao, w.windowKey, pairing.bridgeId) ?: autoLink(app, question, ambiguous)
             ?: return WindowOutcome.NeedsLink(question)
 
         val latest = repo.latestForWindow(link.windowId)
@@ -275,6 +292,30 @@ object BridgeInbox {
             quiet = latest != null && latest.capacity == capacity && latest.resetAt == w.resetsAt,
         )
         return WindowOutcome.Written
+    }
+
+    /**
+     * The link for [windowKey], owned by [bridgeId], whose verified snapshot reports it. A link
+     * follows the Mac that feeds it — a reinstalled or new Mac paired beside the old one too —
+     * so "Change" re-reads that Mac's snapshot, and unpairing the old one leaves the link alone.
+     */
+    suspend fun linkFedBy(dao: BridgeDao, windowKey: String, bridgeId: String): BridgeWindowLinkEntity? {
+        val link = dao.link(windowKey) ?: return null
+        if (link.bridgeId == bridgeId) return link
+        return link.copy(bridgeId = bridgeId).also { dao.upsertLink(it) }
+    }
+
+    /**
+     * Older versions could point two bridge windows at one window, which then flipped between
+     * their figures on every snapshot. Keeps the earliest link to each window — in a tie, the one
+     * the window is named after — and deletes and returns the rest, so their windows are asked
+     * about again.
+     */
+    suspend fun dropDuplicateLinks(dao: BridgeDao): List<BridgeWindowLinkEntity> {
+        val keepFirst = compareBy<BridgeWindowLinkEntity>({ it.linkedAtEpochSec }, { questionFor(it)?.label != it.label }, { it.windowKey })
+        val dropped = dao.linksOnce().groupBy { it.windowId }.values.flatMap { it.sortedWith(keepFirst).drop(1) }
+        dropped.forEach { dao.deleteLink(it.windowKey) }
+        return dropped
     }
 
     private suspend fun autoLink(app: DemeterApp, question: Unlinked, ambiguous: Boolean): BridgeWindowLinkEntity? {
