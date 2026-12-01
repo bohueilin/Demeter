@@ -34,6 +34,7 @@ object ScreenImporter {
     // How a provider words a reset line: "Resets Tue 10:59 AM", "Expires 8/11", "You haven't used Fable yet".
     private val RESET_PHRASE = Regex("""^(?:resets?|full reset|expires?|you\s+haven.?t\s+used)\b""", RegexOption.IGNORE_CASE)
     private const val MAX_RESET_PHRASE_WORDS = 6
+    private const val MAX_LABEL_DIGITS = 3
     // "Screenshot_20261130-101500_Chrome.png", "Screenshot_2026-11-30-10-15-00-123_com.android.chrome.jpg"
     private val NAME_TIME = Regex("""(\d{4})-?(\d{2})-?(\d{2})[-_ ](\d{2})-?(\d{2})-?(\d{2})""")
     // Saving a screenshot, or cropping it straight from the preview, takes moments; a file saved
@@ -70,8 +71,12 @@ object ScreenImporter {
     fun forReview(windows: List<UsageScreenParser.ParsedWindow>): List<UsageScreenParser.ParsedWindow> =
         windows.filter { isRowLabel(it.label) }.map { it.copy(resetText = it.resetText?.takeIf(::isResetPhrase)) }
 
-    // Real row labels are a few words; a longer one is a sentence, e.g. in a chat.
-    private fun isRowLabel(label: String) = label.split(' ').count { word -> word.any(Char::isLetter) } <= 4
+    // Real row labels are a few words; a longer one is a sentence, e.g. in a chat. Their numbers
+    // are short too ("Opus 4.5", "Full reset · Aug 11"); more digits than that are a card,
+    // account or phone number from someone else's screen.
+    private fun isRowLabel(label: String) =
+        label.split(' ').count { word -> word.any(Char::isLetter) } <= 4 &&
+            label.count(Char::isDigit) <= MAX_LABEL_DIGITS
 
     private fun isResetPhrase(text: String): Boolean {
         val t = text.trim()
@@ -120,7 +125,7 @@ object ScreenImporter {
         if (windows.isEmpty()) return "Couldn't read any usage rows on this screen."
         // Checked before any reason names a row: the reason is stored while the screenshot
         // waits in Review, so it must never quote a sentence from the screen.
-        if (!windows.all { isRowLabel(it.label) }) return "A row label looked like a sentence, not a usage row."
+        if (!windows.all { isRowLabel(it.label) }) return "A row label looked like a sentence or a number, not a usage row."
         windows.groupBy { it.label.lowercase() }.values.firstOrNull { it.size > 1 }
             ?.let { return "Two rows are both called ${it.first().label}." }
 

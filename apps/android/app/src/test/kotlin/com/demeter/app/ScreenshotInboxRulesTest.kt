@@ -40,8 +40,38 @@ class ScreenshotInboxRulesTest {
     @Test
     fun `a row label that is a sentence is dropped and never quoted in the reason`() {
         val c = ScreenImporter.analyze(Screens.claudeChat, at, utc)!!
-        assertEquals("A row label looked like a sentence, not a usage row.", c.needsReviewBecause)
+        assertEquals("A row label looked like a sentence or a number, not a usage row.", c.needsReviewBecause)
         assertTrue(ScreenImporter.forReview(c.windows).isEmpty())
+    }
+
+    @Test
+    fun `a card or account number beside a percentage is never stored for Review`() {
+        // A short label passes the word count, but a run of digits is someone's number, not a row name.
+        val card = listOf(
+            line("Card 4111 1111 1111 1111 85% used", 400, 600),
+            line("Limit resets on the 15th", 500, 660),
+        )
+        val c = ScreenImporter.analyze(card, at, utc)!!
+        val stored = ImportCodec.encode(ScreenImporter.forReview(c.windows)) + c.needsReviewBecause
+        assertFalse(stored, stored.contains("4111"))
+        val account = UsageScreenParser.parse(listOf(line("Acct 1234 567", 190, 320), line("40% used", 800, 320)), at, utc)
+        assertTrue(ScreenImporter.forReview(account).isEmpty())
+    }
+
+    @Test
+    fun `labels naming a model version or a date are still usage rows`() {
+        val opus = UsageScreenParser.parse(
+            listOf(line("Claude Opus 4.5", 190, 320), line("40% used", 800, 320), line("Resets Fri 9:00 AM", 260, 400)),
+            at,
+            utc,
+        )
+        assertEquals(listOf("Claude Opus 4.5"), ScreenImporter.forReview(opus).map { it.label })
+        // ChatGPT's "Full reset · Aug 11" rows and every real screen's labels survive too.
+        for (screen in listOf(Screens.chatgpt, Screens.claude, Screens.gemini, Screens.geminiUk, Screens.perplexity)) {
+            val windows = UsageScreenParser.parse(screen, at, utc)
+            assertTrue(windows.isNotEmpty())
+            assertEquals(windows.map { it.label }, ScreenImporter.forReview(windows).map { it.label })
+        }
     }
 
     @Test
