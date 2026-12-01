@@ -94,6 +94,7 @@ fun CaptureScreen(viewModel: DemeterViewModel, onBack: () -> Unit, onOpenReview:
     var showDisclosure by remember { mutableStateOf(false) }
     var passResult by remember { mutableStateOf<String?>(null) }
     var pickError by remember { mutableStateOf<String?>(null) }
+    var widgetUnsupported by remember { mutableStateOf(false) }
 
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         viewModel.logPermissionResult(granted)
@@ -200,7 +201,11 @@ fun CaptureScreen(viewModel: DemeterViewModel, onBack: () -> Unit, onOpenReview:
                             Text("Choose folder again")
                         }
                     }
-                    TextButton(onClick = { viewModel.disableScreenshotInbox() }) { Text("Turn off") }
+                    TextButton(
+                        onClick = { viewModel.disableScreenshotInbox() },
+                        // The Mac section below has its own "Turn off"; say which this is.
+                        modifier = Modifier.semantics { contentDescription = "Turn off screenshot capture" },
+                    ) { Text("Turn off") }
                 }
                 passResult?.let {
                     Text(
@@ -244,7 +249,16 @@ fun CaptureScreen(viewModel: DemeterViewModel, onBack: () -> Unit, onOpenReview:
                 if (Build.VERSION.SDK_INT >= 33) {
                     OutlinedButton(onClick = { requestTile(context) }) { Text("Add tile") }
                 }
-                OutlinedButton(onClick = { requestWidget(context) }) { Text("Add widget") }
+                OutlinedButton(onClick = { widgetUnsupported = !requestWidget(context) }) { Text("Add widget") }
+            }
+            // Some home screens can't take a widget from an app; the tap must not just do nothing.
+            if (widgetUnsupported) {
+                Text(
+                    "Your home screen can't add widgets from here. Touch and hold an empty spot on it, " +
+                        "choose Widgets, and find Demeter.",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
             }
             Spacer(Modifier.height(32.dp))
         }
@@ -387,9 +401,9 @@ private fun requestTile(context: Context) {
     ) { }
 }
 
-private fun requestWidget(context: Context) {
-    val manager = context.getSystemService(AppWidgetManager::class.java) ?: return
-    if (manager.isRequestPinAppWidgetSupported) {
-        manager.requestPinAppWidget(ComponentName(context, UsageWidgetProvider::class.java), null, null)
-    }
+/** False when this home screen can't pin a widget for an app, so the caller can say so. */
+private fun requestWidget(context: Context): Boolean {
+    val manager = context.getSystemService(AppWidgetManager::class.java) ?: return false
+    if (!manager.isRequestPinAppWidgetSupported) return false
+    return manager.requestPinAppWidget(ComponentName(context, UsageWidgetProvider::class.java), null, null)
 }

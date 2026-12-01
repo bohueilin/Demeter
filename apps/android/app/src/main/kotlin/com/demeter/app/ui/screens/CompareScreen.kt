@@ -1,4 +1,7 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@file:OptIn(
+    androidx.compose.material3.ExperimentalMaterial3Api::class,
+    androidx.compose.foundation.layout.ExperimentalLayoutApi::class,
+)
 
 package com.demeter.app.ui.screens
 
@@ -179,7 +182,9 @@ private fun ComparePane(
 
             if (accounts.size > 1) {
                 Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                // Up to three chips: in a plain Row, long nicknames or a large font size squeeze
+                // the last one to nothing, so that account could never be chosen. Wrap instead.
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     accounts.forEachIndexed { i, a ->
                         FilterChip(
                             selected = i == selectedIndex,

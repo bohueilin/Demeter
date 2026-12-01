@@ -89,11 +89,18 @@ fun SettingsScreen(viewModel: DemeterViewModel, onBack: () -> Unit, onOpenCaptur
                     // Says only what is really on: a bridge folder without a paired Mac updates nothing yet.
                     val pairings by viewModel.repo.bridgePairings()
                         .collectAsStateWithLifecycle<List<com.demeter.app.data.BridgePairingEntity>?>(initialValue = null)
-                    val screenshots = viewModel.captureVersion.intValue.let { viewModel.capture.screenshotTree != null }
-                    val mac = viewModel.capture.bridgeTree != null
+                    val shotsTree = viewModel.captureVersion.intValue.let { viewModel.capture.screenshotTree }
+                    val macTree = viewModel.capture.bridgeTree
+                    val screenshots = shotsTree != null
+                    val mac = macTree != null
                     val paired = pairings?.isNotEmpty() ?: true // not loaded yet: don't flash "not paired"
+                    // A folder Android no longer lets Demeter read updates nothing: never call that "On".
+                    val lost = listOfNotNull(shotsTree, macTree).any {
+                        !com.demeter.app.platform.capture.FolderGrants.isGranted(context, it)
+                    }
                     Text(
                         when {
+                            lost -> "Needs attention — Demeter can no longer read a folder it was watching. Open to choose it again."
                             screenshots && mac && paired -> "On — screenshots and your Mac keep Demeter current."
                             screenshots && mac -> "On — screenshots keep Demeter current. Your Mac isn't paired yet."
                             screenshots -> "On — new screenshots keep Demeter current."
