@@ -196,6 +196,7 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteWindow(accountId: String, windowId: String) {
         viewModelScope.launch {
             repo.deleteWindow(accountId, windowId)
+            NotificationHelper.cancelReminders(getApplication(), accountId, windowId)
             container.reconciler.reconcile("window_removed")
             UsageWidget.refresh(getApplication())
         }
@@ -207,6 +208,7 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
             val importIds = CapturePass.exclusive { repo.deleteAccount(accountId) }
             // Their Undo notifications show the account's name and figures: they go too.
             NotificationHelper.cancelImports(getApplication(), importIds)
+            NotificationHelper.cancelReminders(getApplication(), accountId)
             container.reconciler.reconcile("account_deleted")
             UsageWidget.refresh(getApplication())
             onDone()
