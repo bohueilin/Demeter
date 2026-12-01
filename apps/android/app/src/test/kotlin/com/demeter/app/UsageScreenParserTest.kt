@@ -189,6 +189,69 @@ internal object Screens {
         line("5G", 850, 65),
         line("84%", 980, 65),
     )
+
+    // Demeter's own screens show its own numbers, possibly projected or stale: never a provider's.
+    val demeterImport = listOf(
+        line("Import 3 windows", 250, 200),
+        line("Current session", 220, 345),
+        line("84% used · 16% left", 260, 395),
+        line("Resets Nov 30, 2026 5:58 PM · in 58m", 330, 440),
+        line("All models", 180, 560),
+        line("24% used · 76% left", 260, 610),
+        line("Resets Dec 1, 2026 10:59 AM · in 17h 59m", 340, 655),
+        line("Fable only", 150, 775),
+        line("0% used · 100% left", 260, 825),
+        line("You haven't used Fable yet", 240, 870),
+        line("Save 3 windows", 450, 1000),
+    )
+
+    // An account screen scrolled past its buttons: only the row formats give it away.
+    val demeterAccount = listOf(
+        line("Work", 200, 150),
+        line("Claude", 200, 190),
+        line("Current session", 200, 400),
+        line("Session · Screenshot", 220, 440),
+        line("16% left", 200, 500),
+        line("Resets Nov 30, 2026 5:58 PM · in 58m", 330, 560),
+        line("Use soon", 150, 620),
+        line("Stale · Updated 3d ago", 400, 620),
+        line("All models", 200, 760),
+        line("Weekly · Screenshot", 220, 800),
+        line("76% left", 200, 860),
+        line("Resets Dec 1, 2026 10:59 AM · in 17h 59m", 340, 920),
+    )
+
+    val demeterToday = listOf(
+        line("Today · Monday, November 30", 300, 150),
+        line("Work", 150, 300),
+        line("Claude", 150, 340),
+        line("Current session", 400, 430),
+        line("16%", 150, 450),
+        line("Resets Nov 30, 5:58 PM", 420, 470),
+        line("In 58m", 360, 500),
+        line("Updated 3m ago", 200, 600),
+        line("All models 76% left · Fable only 100% left", 350, 650),
+        line("Screenshot · 3 windows · Reminders off", 350, 700),
+    )
+
+    // Another app's usage page listing Claude models: model names don't say whose page it is.
+    val resellerUsage = listOf(
+        line("Premium requests", 220, 300),
+        line("40% used", 800, 300),
+        line("Resets Dec 1 at 12:00 AM", 260, 380),
+        line("Models", 150, 500),
+        line("Claude Sonnet 4.5", 220, 560),
+        line("Claude Opus 4.5", 220, 620),
+    )
+
+    // A Claude chat where the user quotes their limits: a sentence, not a usage row.
+    val claudeChat = listOf(
+        line("Claude", 300, 120),
+        line("Opus 4.5", 300, 170),
+        line("My Max plan shows Current session 84% used,", 500, 600),
+        line("resets in 58 min. Should I switch?", 480, 650),
+        line("Reply to Claude...", 300, 1900),
+    )
 }
 
 class UsageScreenParserTest {
@@ -463,5 +526,37 @@ class UsageScreenParserTest {
         val w = weeklyRow("Resets Jul 26 at 5:2A PM")
         assertNull(w.resetAt)
         assertEquals("Resets Jul 26 at 5:2A PM", w.resetText)
+    }
+
+    @Test
+    fun dottedAmPmKeepsItsHalfOfTheDay() {
+        // en-CA and en-IE write "p.m."; dropping it would put the reset 12 hours early.
+        assertEquals(Instant.parse("2026-07-13T23:24:00Z"), weeklyRow("Resets at 11:24 p.m.").resetAt)
+        assertEquals(Instant.parse("2026-07-14T00:05:00Z"), weeklyRow("Resets at 12:05 a.m.").resetAt)
+    }
+
+    @Test
+    fun hourOnlyTimesAreReadNotDroppedToMidnight() {
+        val at = Instant.parse("2026-11-30T17:00:00Z")
+        val threePm = weeklyRow("Resets Dec 4, 3pm", at)
+        assertEquals(Instant.parse("2026-12-04T15:00:00Z"), threePm.resetAt)
+        assertTrue(threePm.resetTimeShown)
+        assertEquals(Instant.parse("2026-12-04T12:00:00Z"), weeklyRow("Resets Dec 4 12pm", at).resetAt)
+        assertEquals(Instant.parse("2026-07-16T15:00:00Z"), weeklyRow("Resets Thu 3 p.m.").resetAt)
+    }
+
+    @Test
+    fun timesDemeterCannotPlaceGiveNoReset() {
+        val at = Instant.parse("2026-11-30T17:00:00Z")
+        assertNull(weeklyRow("Resets Dec 4, noon", at).resetAt)
+        assertNull(weeklyRow("Resets Dec 4, 13pm", at).resetAt)
+    }
+
+    @Test
+    fun aResetGivenOnlyInDaysSaysNoTimeWasShown() {
+        val days = weeklyRow("Resets in 2 days")
+        assertEquals(now.plus(Duration.ofDays(2)), days.resetAt)
+        assertFalse(days.resetTimeShown)
+        assertTrue(weeklyRow("Resets in 1 day 3 hours").resetTimeShown)
     }
 }

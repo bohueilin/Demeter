@@ -29,7 +29,10 @@ object UsageScreenParser {
         val exhausted: Boolean,
         /** False when the percentage had no "used"/"left"/"remaining" beside it, so "used" was assumed. */
         val saysUsedOrLeft: Boolean = true,
-        /** False when the screen gave a reset date but no time of day; [resetAt] is then local midnight. */
+        /**
+         * False when the screen gave no time of day: a date alone ([resetAt] is then local
+         * midnight) or only a number of days ([resetAt] is then that many days after `now`).
+         */
         val resetTimeShown: Boolean = true,
     )
 
@@ -40,9 +43,11 @@ object UsageScreenParser {
         """in\s+(?:(\d+)\s*(?:days?|d)\b)?\s*(?:(\d+)\s*(?:hours?|hrs?|h)\b)?\s*(?:(\d+)\s*(?:minutes?|mins?|min|m)\b)?""",
         RegexOption.IGNORE_CASE,
     )
-    private val TIME = Regex("""(\d{1,2}):(\d{2})\s*(AM|PM)?""", RegexOption.IGNORE_CASE)
-    // "at …" or "5:2…" means the screen showed a time, even when OCR garbled it.
-    private val CLAIMS_TIME = Regex("""\bat\b|\d:\d""", RegexOption.IGNORE_CASE)
+    // "3:50 PM", "11:24 p.m.", "19:18", "3pm". Minutes and am/pm are both optional here, so
+    // timeOf() skips bare numbers: those are days and years.
+    private val TIME = Regex("""(\d{1,2})(?::(\d{2}))?\s*(?:([ap])\.?\s?m\b\.?)?""", RegexOption.IGNORE_CASE)
+    // "at …", "5:2…", "3pm", "noon" mean the screen showed a time, even when it can't be read.
+    private val CLAIMS_TIME = Regex("""\bat\b|\d:\d|\d\s*[ap]\.?\s?m\b|\bnoon\b|\bmidnight\b""", RegexOption.IGNORE_CASE)
     private val STATUS_BAR = Regex("""^\s*\d{1,2}:\d{2}\b""")
     // "Updated just now" / "Updated 3 min ago" says how fresh the page is; it is never a row.
     private val UPDATED = Regex("""^\s*(last\s+)?updated\b""", RegexOption.IGNORE_CASE)
@@ -72,9 +77,10 @@ object UsageScreenParser {
     )
 
     /**
-     * @param now when the screen was captured. Relative resets ("in 58 min") count from it and
-     *   dates without a year take the year nearest it, so the Screenshot Inbox passes the
-     *   screenshot's capture time, not the time it happened to scan the file.
+     * @param now when the screen's numbers were current. Relative resets ("in 58 min") count
+     *   from it and dates without a year take the year nearest it, so [ScreenImporter] passes
+     *   the screenshot's capture time, less any "Updated 40 min ago" the screen shows, not the
+     *   time the Screenshot Inbox happened to scan the file.
      */
     fun parse(
         lines: List<OcrLine>,
@@ -311,7 +317,8 @@ object UsageScreenParser {
                 val h = m.groupValues[2].toLongOrNull() ?: 0
                 val mi = m.groupValues[3].toLongOrNull() ?: 0
                 val dur = Duration.ofDays(d).plusHours(h).plusMinutes(mi)
-                if (!dur.isZero) return Reset(now.plus(dur), timeShown = true)
+                // "in 2 days" alone is rounded by the provider: no time of day was shown.
+                if (!dur.isZero) return Reset(now.plus(dur), timeShown = d == 0L || h > 0 || mi > 0)
             }
         }
         val time = timeOf(text)
@@ -355,14 +362,17 @@ object UsageScreenParser {
     private fun weekdayOf(text: String): DayOfWeek? =
         WEEKDAY.find(text)?.let { WEEKDAYS[it.groupValues[1].lowercase()] }
 
-    /** The first "3:50 PM" / "19:18" style time, or null when there is none or it can't exist. */
+    /** The first "3:50 PM" / "19:18" / "3pm" style time, or null when there is none or it can't exist. */
     private fun timeOf(text: String): LocalTime? {
-        val m = TIME.find(text) ?: return null
+        val m = TIME.findAll(text).firstOrNull { it.groupValues[2].isNotEmpty() || it.groupValues[3].isNotEmpty() }
+            ?: return null
         var hour = m.groupValues[1].toInt()
-        val minute = m.groupValues[2].toInt()
-        when (m.groupValues[3].uppercase()) {
-            "PM" -> if (hour < 12) hour += 12
-            "AM" -> if (hour == 12) hour = 0
+        val minute = m.groupValues[2].toIntOrNull() ?: 0
+        val half = m.groupValues[3].lowercase()
+        if (half.isNotEmpty() && hour !in 1..12) return null
+        when (half) {
+            "p" -> if (hour < 12) hour += 12
+            "a" -> if (hour == 12) hour = 0
         }
         return if (hour in 0..23 && minute in 0..59) LocalTime.of(hour, minute) else null
     }

@@ -7,14 +7,17 @@ import com.demeter.domain.model.Provider
  * Decides whether a screenshot's OCR is a provider usage screen, and whose.
  *
  * A usage screen shows a percentage marked "used", "left" or "remaining" plus some reset or limit
- * wording. Provider evidence is scored per app: the app's own name counts 3, a phrase only its
- * usage screen uses counts 2, and a phrase several apps share ("Weekly limit") counts 1. A line
- * adds at most one signal per app and each signal counts once, so repeating a word down the
- * screen is not more evidence.
+ * wording. Demeter's own screens never are: they show Demeter's numbers, not the provider's.
  *
- * HIGH needs a usage screen, at least two of one app's specific (2- or 3-point) signals, and no
- * specific signal for any other app. Anything less is LOW; the provider is then the best guess
- * when one app scores highest, or null on a tie.
+ * Provider evidence is scored per app: the app's own name or model names count 3, a phrase only
+ * its usage screen uses counts 2, and a phrase several apps share ("Weekly limit") counts 1. A
+ * line adds at most one signal per app, and every signal it matches is then used up, so
+ * repeating words down the screen is not more evidence.
+ *
+ * HIGH needs a usage screen, specific (2- or 3-point) signals worth 4 or more for one app
+ * including at least one of its usage-screen phrases, and no specific signal for any other app.
+ * Names alone never reach HIGH: other apps that resell Claude list "Claude Opus" too. Anything
+ * less is LOW; the provider is then the best guess when one app scores highest, or null on a tie.
  */
 object ScreenClassifier {
 
@@ -72,9 +75,18 @@ object ScreenClassifier {
         """\bresets?\b|\b(?:usage|weekly|daily|monthly|session|\d+[\s-]*hours?)\s+(?:usage\s+)?limits?\b""",
         RegexOption.IGNORE_CASE,
     )
+    // Text only Demeter's own screens show: its name, buttons and reminder state, the import
+    // review's "84% used · 16% left", and its compact spans ("· in 58m", "Updated 3d ago").
+    private val DEMETER_OWN = Regex(
+        """\bdemeter\b|^(?:import|save) \d+ windows?$|\bupdate usage\b|\badd window\b|\breminders (?:on|off|blocked)\b|""" +
+            """\d% used\s*[·•.]\s*\d{1,3}% left|(?:^|[·•.]\s*)in \d+[dhm]\b|\bupdated \d+[dhm]\b""",
+        RegexOption.IGNORE_CASE,
+    )
 
     fun classify(lines: List<OcrLine>): Result {
         val texts = lines.map { it.text.trim() }.filter { it.isNotEmpty() }
+        texts.firstOrNull { DEMETER_OWN.containsMatchIn(it) }
+            ?.let { return Result(null, Confidence.LOW, false, listOf("Demeter's own screen: $it")) }
         val signals = mutableListOf<String>()
 
         val figure = texts.firstOrNull { USAGE_FIGURE.containsMatchIn(it) }
@@ -84,11 +96,13 @@ object ScreenClassifier {
         val isUsageScreen = figure != null && wording != null
 
         val found = mutableListOf<Signal>()
+        val seen = mutableSetOf<Signal>()
         for (text in texts) {
             for (provider in Provider.entries) {
-                val strongest = SIGNALS
-                    .filter { it.provider == provider && it !in found && it.regex.containsMatchIn(text) }
-                    .maxByOrNull { it.weight } ?: continue
+                val hits = SIGNALS.filter { it.provider == provider && it.regex.containsMatchIn(text) }
+                val strongest = hits.filter { it !in seen }.maxByOrNull { it.weight }
+                seen += hits
+                if (strongest == null) continue
                 found += strongest
                 signals += "${provider.displayLabel} +${strongest.weight}: ${strongest.name}"
             }
@@ -99,6 +113,7 @@ object ScreenClassifier {
         val ranked = Provider.entries.sortedByDescending { score(it) }
         val best = ranked[0].takeIf { score(it) > score(ranked[1]) } // a tie (including 0–0) names no one
         val clear = isUsageScreen && best != null && score(best, minWeight = 2) >= 4 &&
+            found.any { it.provider == best && it.weight == 2 } &&
             Provider.entries.none { it != best && score(it, minWeight = 2) > 0 }
         return Result(best, if (clear) Confidence.HIGH else Confidence.LOW, isUsageScreen, signals)
     }

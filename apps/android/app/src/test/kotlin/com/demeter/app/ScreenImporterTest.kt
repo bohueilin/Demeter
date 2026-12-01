@@ -75,12 +75,44 @@ class ScreenImporterTest {
         assertFalse(c!!.windows.single().resetTimeShown)
     }
 
+    @Test
+    fun dottedAmPmAppliesAtTheRightHalfOfTheDay() {
+        val dotted = Screens.gemini.map {
+            when (it.text) {
+                "Resets at 11:24 PM" -> line("Resets at 11:24 p.m.", 190, 700)
+                "Resets July 26 at 5:24 PM" -> line("Resets Dec 2 at 5:24 p.m.", 215, 875)
+                else -> it
+            }
+        }
+        val c = analyze(dotted, "2026-11-30T10:03:00Z")
+        assertAutomatic(Provider.GOOGLE, c)
+        assertEquals(Instant.parse("2026-11-30T23:24:00Z"), c!!.windows[0].resetAt)
+        assertEquals(Instant.parse("2026-12-02T17:24:00Z"), c.windows[1].resetAt)
+    }
+
+    @Test
+    fun theScreensOwnAgeDatesTheEvidence() {
+        val capturedAt = Instant.parse("2026-08-20T18:02:00Z")
+        val c = ScreenImporter.analyze(Screens.geminiUk, capturedAt, ZoneId.of("Europe/London"))
+        assertAutomatic(Provider.GOOGLE, c)
+        assertEquals(capturedAt.minus(Duration.ofMinutes(3)), c!!.observedAt) // "Updated 3 min ago"
+
+        val capturedClaude = Instant.parse("2026-07-13T18:00:00Z")
+        assertEquals(capturedClaude, ScreenImporter.analyze(Screens.claude, capturedClaude, utc)!!.observedAt)
+    }
+
     // --- Not usage screens: nothing at all ---
 
     @Test
     fun lookAlikesGiveNothing() {
         listOf(Screens.battery, Screens.storage, Screens.chatBubble, Screens.shopping, Screens.statusBarOnly)
             .forEach { assertNull(analyze(it, "2026-07-13T18:00:00Z")) }
+    }
+
+    @Test
+    fun screenshotsOfDemeterItselfGiveNothing() {
+        listOf(Screens.demeterImport, Screens.demeterAccount, Screens.demeterToday)
+            .forEach { assertNull(analyze(it, "2026-11-30T17:00:00Z")) }
     }
 
     // --- Usage screens a person should look at first ---
@@ -177,6 +209,55 @@ class ScreenImporterTest {
         assertEquals(
             "The reset for Weekly limit is further off than a weekly window allows.",
             reasonFor(Screens.gemini, "2026-06-30T10:00:00Z"),
+        )
+    }
+
+    @Test
+    fun anotherAppListingClaudeModelsGoesToReview() {
+        assertEquals(
+            "This looks like Claude, but not clearly enough to apply on its own.",
+            reasonFor(Screens.resellerUsage, "2026-11-30T17:00:00Z"),
+        )
+    }
+
+    @Test
+    fun aSentenceInAChatGoesToReview() {
+        assertEquals(
+            "Couldn't tell whether \"My Max plan shows Current session\" is a usage row.",
+            reasonFor(Screens.claudeChat, "2026-11-30T17:00:00Z"),
+        )
+    }
+
+    @Test
+    fun numbersTheScreenSaysAreOldAreDatedFromThenAndAResetSinceGoesToReview() {
+        // Gemini fetched these 40 minutes before the screenshot, before its 11:24 PM reset.
+        val stale = Screens.gemini.map { if (it.text == "Updated just now") line("Updated 40 min ago", 180, 520) else it }
+        val c = analyze(stale, "2026-07-20T23:30:00Z")!!
+        assertEquals(Instant.parse("2026-07-20T22:50:00Z"), c.observedAt)
+        assertEquals(Instant.parse("2026-07-20T23:24:00Z"), c.windows[0].resetAt)
+        assertEquals(
+            "The reset time for Current usage had already passed when this screenshot was taken.",
+            c.needsReviewBecause,
+        )
+    }
+
+    @Test
+    fun anUnreadableScreenAgeGoesToReview() {
+        val vague = Screens.gemini.map { if (it.text == "Updated just now") line("Updated yesterday", 180, 520) else it }
+        assertEquals(
+            "Couldn't tell how long ago this screen was updated.",
+            reasonFor(vague, "2026-07-20T10:03:00Z"),
+        )
+    }
+
+    @Test
+    fun aResetGivenOnlyInDaysGoesToReview() {
+        val roughly = Screens.perplexity.map {
+            if (it.text.startsWith("Resets")) line("Resets in 2 days", 260, 600) else it
+        }
+        assertEquals(
+            "The screen only said roughly when Weekly limit resets.",
+            reasonFor(roughly, "2026-11-30T17:00:00Z", ZoneId.of("America/New_York")),
         )
     }
 

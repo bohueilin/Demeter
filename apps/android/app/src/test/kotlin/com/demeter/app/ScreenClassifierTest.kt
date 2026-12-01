@@ -79,6 +79,33 @@ class ScreenClassifierTest {
         val oneLine = ScreenClassifier.classify(Screens.unbrandedWeekly + line("Muse tokens", 200, 150))
         assertEquals(Provider.MUSE, oneLine.provider)
         assertEquals(LOW, oneLine.confidence)
+
+        // ...and the same line again is not a second one.
+        val museTwice = listOf(line("Muse tokens", 200, 150), line("Muse tokens", 200, 200))
+        assertEquals(LOW, ScreenClassifier.classify(Screens.unbrandedWeekly + museTwice).confidence)
+        val sonnetTwice = listOf(line("Claude Sonnet 4.5", 200, 150), line("Claude Sonnet 4.5", 200, 200))
+        assertEquals(LOW, ScreenClassifier.classify(Screens.unbrandedWeekly + sonnetTwice).confidence)
+    }
+
+    @Test
+    fun brandAndModelNamesWithoutTheAppsOwnUsageWordsAreLow() {
+        val r = ScreenClassifier.classify(Screens.resellerUsage)
+        assertTrue(r.isUsageScreen)
+        assertEquals(Provider.ANTHROPIC, r.provider)
+        assertEquals("signals: ${r.signals}", LOW, r.confidence)
+    }
+
+    @Test
+    fun demetersOwnScreensAreNotUsageScreens() {
+        listOf(Screens.demeterImport, Screens.demeterAccount, Screens.demeterToday).forEach { screen ->
+            val r = ScreenClassifier.classify(screen)
+            assertFalse("signals: ${r.signals}", r.isUsageScreen)
+            assertNull(r.provider)
+            assertTrue(r.signals.toString(), r.signals.single().startsWith("Demeter's own screen"))
+        }
+        // The providers' own wording is not mistaken for Demeter's.
+        listOf(Screens.claude, Screens.gemini, Screens.geminiUk, Screens.chatgpt, Screens.perplexity, Screens.muse)
+            .forEach { assertTrue(ScreenClassifier.classify(it).isUsageScreen) }
     }
 
     @Test
