@@ -46,6 +46,12 @@ class CaptureSettings(context: Context) {
         get() = prefs.getString(KEY_BRIDGE_UNLINKED, null)
         set(value) = prefs.edit().putString(KEY_BRIDGE_UNLINKED, value).apply()
 
+    /** Bridge window keys the user said not to track: skipped on every snapshot, never asked about. */
+    var bridgeIgnoredKeys: Set<String>
+        // A copy: the set getStringSet returns must not be held or changed.
+        get() = prefs.getStringSet(KEY_BRIDGE_IGNORED, null)?.toSet().orEmpty()
+        set(value) = prefs.edit().putStringSet(KEY_BRIDGE_IGNORED, value.toSet()).apply()
+
     /**
      * The Screenshots ledger has had its one-time tidy (see ScreenshotInbox.tidyPlan). Kept by
      * "Delete all data": every row written after that is under the current key already.
@@ -73,7 +79,7 @@ class CaptureSettings(context: Context) {
         prefs.edit()
             .remove(KEY_SCREENSHOT_TREE).remove(KEY_SCREENSHOT_SINCE).remove(KEY_BRIDGE_TREE)
             .remove(KEY_AUTO_APPLY).remove(KEY_LAST_PASS).remove(KEY_LAST_SUMMARY).remove(KEY_BRIDGE_UNLINKED)
-            .remove(KEY_AUTO_REMINDERS).remove(KEY_NUDGE_DISMISSED)
+            .remove(KEY_AUTO_REMINDERS).remove(KEY_NUDGE_DISMISSED).remove(KEY_BRIDGE_IGNORED)
             .apply()
         ScreenshotInbox.forgetLedgerKey()
     }
@@ -86,6 +92,7 @@ class CaptureSettings(context: Context) {
         const val KEY_LAST_PASS = "capture_last_pass"
         const val KEY_LAST_SUMMARY = "capture_last_summary"
         const val KEY_BRIDGE_UNLINKED = "capture_bridge_unlinked"
+        const val KEY_BRIDGE_IGNORED = "capture_bridge_ignored"
         const val KEY_AUTO_REMINDERS = "auto_reminders"
         const val KEY_NUDGE_DISMISSED = "capture_nudge_dismissed"
         const val KEY_LEDGER_TIDIED = "capture_screenshot_ledger_tidied"
