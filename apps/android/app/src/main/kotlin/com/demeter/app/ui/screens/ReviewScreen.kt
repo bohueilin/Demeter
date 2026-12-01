@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.demeter.app.data.ImportCodec
+import com.demeter.app.data.MAX_ACCOUNTS_PER_PROVIDER
 import com.demeter.app.data.PendingImportEntity
 import com.demeter.app.platform.TimeFormat
 import com.demeter.app.ui.DemeterViewModel
@@ -117,8 +118,12 @@ private fun PendingCard(
 ) {
     val windows = remember(item.windowsJson) { ImportCodec.decode(item.windowsJson) }
     val guess = item.provider?.let { runCatching { Provider.valueOf(it) }.getOrNull() }
-    // Offer the guessed provider's accounts first; any account can still be picked.
-    val choices = remember(accounts, guess) { accounts.sortedBy { if (it.provider == guess) 0 else 1 } }
+    // A recognised screen offers only that provider's accounts — applying a Claude screen to a
+    // ChatGPT account is never right. "Show all" stays available in case the guess was wrong.
+    var showAll by remember(item.id) { mutableStateOf(guess == null) }
+    val choices = remember(accounts, guess, showAll) {
+        if (showAll) accounts.sortedBy { if (it.provider == guess) 0 else 1 } else accounts.filter { it.provider == guess }
+    }
     var chosen by remember(item.id, choices) {
         mutableStateOf(choices.singleOrNull { it.provider == guess }?.id)
     }
@@ -138,7 +143,8 @@ private fun PendingCard(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        "Screenshot taken ${TimeFormat.agoPhrase(captured, now)}",
+                        // The screen's own "Updated …" time when it showed one, else the capture.
+                        "Usage as of ${TimeFormat.agoPhrase(captured, now)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -169,16 +175,19 @@ private fun PendingCard(
                     FilterChip(
                         selected = chosen == acct.id,
                         onClick = { chosen = acct.id },
-                        label = { Text("${acct.nickname} · ${acct.provider.displayLabel}") },
+                        label = { Text(if (showAll) "${acct.nickname} · ${acct.provider.displayLabel}" else acct.nickname) },
                     )
                 }
             }
+            if (!showAll && guess != null) {
+                TextButton(onClick = { showAll = true }) { Text("Not ${guess.displayLabel}? Show all accounts") }
+            }
             Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Button(onClick = { chosen?.let(onApply) }, enabled = chosen != null && windows.isNotEmpty()) {
                     Text("Apply")
                 }
-                if (guess != null && accounts.none { it.provider == guess }) {
+                if (guess != null && accounts.count { it.provider == guess } < MAX_ACCOUNTS_PER_PROVIDER) {
                     TextButton(onClick = { onApplyNew(guess) }) { Text("Add as new ${guess.displayLabel} account") }
                 }
                 TextButton(onClick = onDiscard) { Text("Discard") }
