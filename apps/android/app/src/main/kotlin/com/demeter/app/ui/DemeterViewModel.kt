@@ -384,17 +384,24 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
     /** Deletes everything: cancels all platform alarms, clears every table, and forgets the reminder email. */
     fun deleteAllData(onDone: () -> Unit = {}) {
         viewModelScope.launch {
-            repo.reminderDao.activeScheduled().forEach { container.alarmScheduler.cancel(it.requestCode) }
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                container.db.clearAllTables()
+            // Waits out any capture pass in flight: it works from rows it read before the wipe
+            // and would otherwise write the Mac pairing, evidence and settings straight back.
+            CapturePass.exclusive {
+                repo.reminderDao.activeScheduled().forEach { container.alarmScheduler.cancel(it.requestCode) }
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    container.db.clearAllTables()
+                }
+                // "Delete all data" must mean all of it — the saved email address is personal data too.
+                prefs.edit().remove(EmailComposer.PREF_EMAIL).apply()
+                // Capture settings and folder grants go too: nothing keeps watching after a wipe.
+                capture.screenshotTree?.let { FolderGrants.release(getApplication(), it) }
+                capture.bridgeTree?.let { FolderGrants.release(getApplication(), it) }
+                capture.clear()
+                CaptureJobs.schedule(getApplication())
+                // Posted notifications show nicknames and figures (and offer an Undo for data
+                // that no longer exists), so they go with everything else.
+                androidx.core.app.NotificationManagerCompat.from(getApplication()).cancelAll()
             }
-            // "Delete all data" must mean all of it — the saved email address is personal data too.
-            prefs.edit().remove(EmailComposer.PREF_EMAIL).apply()
-            // Capture settings and folder grants go too: nothing keeps watching after a wipe.
-            capture.screenshotTree?.let { FolderGrants.release(getApplication(), it) }
-            capture.bridgeTree?.let { FolderGrants.release(getApplication(), it) }
-            capture.clear()
-            CaptureJobs.schedule(getApplication())
             captureChanged()
             UsageWidget.refresh(getApplication())
             repo.logEvent(null, null, "deleted_all", "All local data was deleted at the user's request.")
@@ -530,6 +537,27 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
             captureChanged()
             onDone(summary.describe() ?: "Checked — nothing new.")
         }
+    }
+
+    /**
+     * Screenshot imports since [sinceEpochSec] that can still be undone, newest first: not
+     * undone yet, and no newer reading has replaced any of theirs.
+     */
+    fun recentAutomaticUpdates(sinceEpochSec: Long): kotlinx.coroutines.flow.Flow<List<com.demeter.app.data.RecentImportRow>> =
+        kotlinx.coroutines.flow.combine(
+            container.db.recentImportsDao().notUndoneSince(sinceEpochSec),
+            container.db.evidenceDao().latestWindows(),
+        ) { rows, latest ->
+            val latestRowIds = latest.mapTo(HashSet()) { it.rowId }
+            rows.filter { com.demeter.app.platform.capture.ImportUndo.stillLatest(it.evidenceRowIdsCsv, latestRowIds) }
+        }
+
+    /**
+     * The in-app Undo for an automatic update — the notification's Undo can be dismissed, or
+     * never posted when notifications are off. Same path as the notification action.
+     */
+    fun undoAutomaticUpdate(importId: String) {
+        viewModelScope.launch { com.demeter.app.platform.capture.ImportUndo.undo(getApplication(), importId) }
     }
 
     /** Applies a reviewed screenshot to [accountId], as confirmed evidence. */

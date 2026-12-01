@@ -62,13 +62,18 @@ object NotificationHelper {
                 "Automatic updates",
                 NotificationManager.IMPORTANCE_LOW,
             ).apply {
-                description = "When Demeter updates an account from a screenshot or your Mac, with Undo"
+                // Only screenshot imports post here; updates from the Mac arrive silently.
+                description = "When Demeter updates an account from a screenshot, with Undo"
                 lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
             },
         )
     }
 
-    /** Quiet confirmation that a screenshot updated an account, with one-tap Undo. */
+    /**
+     * Quiet confirmation that a screenshot updated an account, with one-tap Undo. Tapping it
+     * opens Automatic capture, whose recent-updates list keeps the same Undo — so the tap that
+     * dismisses this notification never takes the way back with it.
+     */
     fun postImported(
         context: Context,
         importId: String,
@@ -89,7 +94,7 @@ object NotificationHelper {
             context,
             title = "$nickname updated from your screenshot",
             body = summary,
-            openIntent = Intent(context, MainActivity::class.java),
+            openIntent = Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_DESTINATION, "capture"),
             requestCode = "open:$importId".hashCode(),
         ).addAction(R.drawable.ic_notification, "Undo", undo)
         NotificationManagerCompat.from(context).notify(importTag(importId), CAPTURE_ID, builder.build())

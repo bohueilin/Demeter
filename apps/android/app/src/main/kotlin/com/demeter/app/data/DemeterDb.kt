@@ -29,6 +29,7 @@ abstract class DemeterDb : RoomDatabase() {
     abstract fun reminderDao(): ReminderDao
     abstract fun inboxDao(): InboxDao
     abstract fun bridgeDao(): BridgeDao
+    abstract fun recentImportsDao(): RecentImportsDao
 
     companion object {
         /**

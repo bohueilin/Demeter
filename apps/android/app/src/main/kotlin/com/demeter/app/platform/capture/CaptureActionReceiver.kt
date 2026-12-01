@@ -3,12 +3,12 @@ package com.demeter.app.platform.capture
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.widget.Toast
 import com.demeter.app.DemeterApp
-import com.demeter.app.platform.NotificationHelper
-import com.demeter.app.platform.widget.UsageWidget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Handles "Undo" on an automatic-import notification. Not exported: only our own PendingIntent reaches it. */
 class CaptureActionReceiver : BroadcastReceiver() {
@@ -25,11 +25,13 @@ class CaptureActionReceiver : BroadcastReceiver() {
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                if (app.container.repository.undoImport(importId)) {
-                    app.container.reconciler.reconcile("inbox")
-                    UsageWidget.refresh(app)
+                if (!ImportUndo.undo(app, importId)) {
+                    // The notification goes either way, so say that nothing changed rather
+                    // than let the tap pass for a successful Undo.
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(app, "Nothing to undo: this update is no longer the latest reading.", Toast.LENGTH_LONG).show()
+                    }
                 }
-                NotificationHelper.cancel(app, NotificationHelper.importTag(importId))
             } finally {
                 pending.finish()
             }
