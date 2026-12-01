@@ -215,7 +215,7 @@ object ScreenshotInbox {
                 }
                 if (record != null) {
                     imported++
-                    NotificationHelper.postImported(app, record.importId, account.nickname, account.provider, record.summary)
+                    NotificationHelper.postImported(app, record.importId, account.nickname, account.provider, record.summary, analysis.observedAt)
                 }
             } else {
                 val windows = ScreenImporter.forReview(analysis.windows)

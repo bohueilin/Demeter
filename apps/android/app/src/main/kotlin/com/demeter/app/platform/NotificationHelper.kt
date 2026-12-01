@@ -80,6 +80,7 @@ object NotificationHelper {
         nickname: String,
         provider: com.demeter.domain.model.Provider,
         summary: String,
+        readAt: Instant,
     ) {
         if (!canPost(context)) return
         val undo = PendingIntent.getBroadcast(
@@ -93,7 +94,10 @@ object NotificationHelper {
         val builder = captureBuilder(
             context,
             title = "$nickname updated from your screenshot",
-            body = summary,
+            // The figures are dated when they were true, like the in-app list: a screenshot
+            // read hours after it was taken must not pass for the current reading.
+            body = importedBody(summary, readAt),
+            publicTitle = "Demeter updated your usage",
             openIntent = Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_DESTINATION, "capture"),
             requestCode = "open:$importId".hashCode(),
         ).addAction(R.drawable.ic_notification, "Undo", undo)
@@ -115,6 +119,8 @@ object NotificationHelper {
             } else {
                 "Demeter read them but wasn't sure enough to apply them on its own. One tap each in Review."
             },
+            // Nothing was applied: the locked screen must not claim an update.
+            publicTitle = "Demeter has screenshots to review",
             openIntent = Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_DESTINATION, "review"),
             requestCode = TAG_REVIEW.hashCode(),
         )
@@ -133,10 +139,37 @@ object NotificationHelper {
         NotificationManagerCompat.from(context).cancel(tag, CAPTURE_ID)
     }
 
+    /** "As of 2h ago: Weekly 40% left" — undated only when the reading is from the last minute. */
+    internal fun importedBody(summary: String, readAt: Instant, now: Instant = Instant.now()): String {
+        val ago = TimeFormat.agoPhrase(readAt, now)
+        return if (ago == "just now") summary else "As of $ago: $summary"
+    }
+
+    /**
+     * The reminder notifications showing for [accountId] (one window when [windowId] is given),
+     * except [keep]. Reminder tags are [ReminderPolicy.logicalId]s: "demeter:account:window:…".
+     */
+    internal fun reminderTags(active: List<String?>, accountId: String, windowId: String? = null, keep: String? = null): List<String> {
+        val prefix = "demeter:$accountId:" + (windowId?.let { "$it:" } ?: "")
+        return active.filterNotNull().filter { it.startsWith(prefix) && it != keep }
+    }
+
+    /**
+     * Clears reminders that no longer hold: a deleted account's or window's (they name it and
+     * its figures, and open a screen that is gone), or one window's older notices once a newer
+     * one replaces them.
+     */
+    fun cancelReminders(context: Context, accountId: String, windowId: String? = null, keep: String? = null) {
+        val nm = context.getSystemService(NotificationManager::class.java)
+        val active = runCatching { nm.activeNotifications.filter { it.id == NOTIFICATION_ID } }.getOrDefault(emptyList())
+        reminderTags(active.map { it.tag }, accountId, windowId, keep).forEach { nm.cancel(it, NOTIFICATION_ID) }
+    }
+
     private fun captureBuilder(
         context: Context,
         title: String,
         body: String,
+        publicTitle: String,
         openIntent: Intent,
         requestCode: Int,
     ): NotificationCompat.Builder {
@@ -148,7 +181,7 @@ object NotificationHelper {
         )
         val publicVersion = NotificationCompat.Builder(context, CHANNEL_CAPTURE)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Demeter updated your usage")
+            .setContentTitle(publicTitle)
             .setContentText("Unlock to view details.")
             .build()
         return NotificationCompat.Builder(context, CHANNEL_CAPTURE)
@@ -236,7 +269,12 @@ object NotificationHelper {
         } else {
             "Open usage page" to ProviderLinks.viewIntent(ProviderLinks.usageUrl(provider))
         }
-        post(context, logicalId, title, body, account.id, action)
+        // One notice per window: "3d left" once "1d left" arrives, or "40% left" once the
+        // reset notice says it is back, would be a finished or superseded figure on show.
+        cancelReminders(context, account.id, window.id, keep = logicalId)
+        // A warning's figure belongs to this cycle; it leaves the shade at the (earliest) reset.
+        val expiresAt = resetAt.takeIf { deliver.intent != ReminderIntent.RESET_HAPPENED }
+        post(context, logicalId, title, body, account.id, action, expiresAt)
     }
 
     fun postTest(context: Context) {
@@ -256,6 +294,7 @@ object NotificationHelper {
         body: String,
         accountId: String?,
         action: Pair<String, Intent>? = null,
+        expiresAt: Instant? = null,
     ) {
         if (!canPost(context)) return
         val intent = Intent(context, MainActivity::class.java).apply {
@@ -287,6 +326,7 @@ object NotificationHelper {
             .setAutoCancel(true)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(publicVersion)
+        expiresAt?.let { builder.setTimeoutAfter(java.time.Duration.between(Instant.now(), it).toMillis().coerceAtLeast(1)) }
 
         // One-tap path to the provider's own usage screen: a screenshot there is all the
         // Screenshot Inbox needs to update Demeter.
