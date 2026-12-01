@@ -280,6 +280,16 @@ class DemeterRepository(private val db: DemeterDb) {
     fun inboxImportedSince(source: String, sinceEpochSec: Long): Flow<Int> =
         db.inboxDao().importedSince(source, sinceEpochSec)
 
+    // ---- Mac bridge ----
+
+    fun bridgePairings(): Flow<List<BridgePairingEntity>> = db.bridgeDao().pairings()
+
+    fun bridgeLinks(): Flow<List<BridgeWindowLinkEntity>> = db.bridgeDao().links()
+
+    /** True when the window's latest row is a tombstone: the user removed it on purpose. */
+    suspend fun windowWasRemoved(windowId: String): Boolean =
+        db.evidenceDao().latestForWindow(windowId)?.deleted == true
+
     suspend fun pendingImport(id: String): PendingImportEntity? = db.inboxDao().pendingById(id)
 
     suspend fun queueForReview(pending: PendingImportEntity) = db.inboxDao().upsertPending(pending)

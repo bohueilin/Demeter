@@ -7,10 +7,11 @@
 <p align="center"><strong>Know what remains. Use it before it resets.</strong></p>
 
 <p align="center">
-  A local-first Android app that tracks your <b>ChatGPT</b>, <b>Claude</b>, and <b>Gemini</b>
-  subscription usage allowances — showing what capacity is left, when it resets, and reminding you
-  before it slips away. Every number comes from evidence <b>you</b> provide, and nothing ever
-  leaves your device.
+  A local-first Android app that tracks your <b>ChatGPT</b>, <b>Claude</b>, <b>Gemini</b>,
+  <b>Perplexity</b>, and <b>Muse</b> subscription usage allowances — showing what capacity is left,
+  when it resets, and reminding you before it slips away. It keeps itself current from your
+  screenshots and your Mac, every number traces back to real evidence, and nothing ever leaves
+  your device.
 </p>
 
 <p align="center">
@@ -59,11 +60,26 @@ Demeter (the app) helps you harvest what you're already paying for:
   **on-device OCR** — parsing multi-window screens (Claude's session/weekly/model limits, ChatGPT's
   weekly limit + reset checkpoints, Gemini's current-usage + weekly limit) into separate, editable
   windows. You can also paste the text or enter values by hand.
+- **🔁 Resets that renew themselves.** Claude's weekly limit resets at a fixed time each week, so
+  one capture is enough: Demeter projects every following week — labelled *projected*, never
+  carrying last week's percentage — and your reminders keep renewing. For Gemini and Muse it
+  learns the same rhythm after a few observed weeks. Codex resets are read, never guessed.
+- **📥 Screenshot Inbox (opt-in).** Take a screenshot of any usage page and Demeter notices,
+  reads it on this phone, and updates the right account by itself — with an **Undo**. Anything
+  it isn't sure about waits in **Review** for one tap. Screenshots of anything else leave nothing
+  behind. Reminder notifications and a Quick Settings tile jump straight to the usage page, so a
+  full update is one tap and one screenshot.
+- **💻 Mac bridge (optional).** A small read-only helper on your Mac asks Codex for its own usage
+  report and hands Demeter a **signed** snapshot (over USB or Wi-Fi debugging) — exact reset
+  times and remaining capacity with no typing at all. It never touches passwords or tokens; see
+  [`apps/bridge`](apps/bridge/README.md).
 - **🔔 Truthful reminders.** Best-effort local reminders before each reset, with lead times from
-  **7 days down to 1 hour**. A reminder based on stale data says so ("you had 60% left as of 2d
-  ago") instead of pretending it's live. Nothing is ever a false alarm. The common leads —
-  **3d / 2d / 1d before** — arm straight from a card's bell, multi-select, no setup
-  screen needed.
+  **7 days down to 1 hour**, plus an optional **"at reset"** notice when an allowance is back. A
+  reminder based on stale data says so ("you had 60% left as of 2d ago") instead of pretending
+  it's live. The common leads — **3d / 2d / 1d before** and **at reset** — arm straight from a
+  card's bell, multi-select, no setup screen needed.
+- **🏠 Widget.** A home-screen summary of what remains on every account, with absolute reset times
+  so it never shows a countdown that has quietly gone stale.
 - **⧉ Compare view.** A stacked two-pane dashboard — Claude on top, ChatGPT below — each with its
   ring, reset and reminder state. Native panes, deliberately **not** embedded web views (see below).
 - **↗ One-tap hand-off.** Jump straight into the official ChatGPT or Claude app (or your browser)
@@ -71,8 +87,8 @@ Demeter (the app) helps you harvest what you're already paying for:
 - **✉️ Email reminders (opt-in).** Reminder notifications can show an **Email** button that opens a
   pre-filled draft in your mail app — handy for keeping an archived copy in your inbox and reading
   it on desktop. Demeter never sends mail itself (see the caveat below).
-- **🗂️ Multiple providers & accounts.** Track ChatGPT, Claude, and Gemini accounts side by side,
-  each with its own windows and reminder rules.
+- **🗂️ Multiple providers & accounts.** Track ChatGPT, Claude, Gemini, Perplexity, and Muse
+  accounts side by side, each with its own windows and reminder rules.
 
 ---
 
@@ -108,6 +124,10 @@ Demeter's privacy isn't a toggle you trust — it's enforced by what the app **s
   *your* mail app do the sending. Demeter opens no sockets and holds no mail credentials. The honest
   trade-off: **you tap Send** — it can never fire unattended. Truly automatic email would need a
   server or Gmail API access, i.e. network + credentials, which is exactly what this app refuses.
+- **Automatic capture adds no permission.** The Screenshot Inbox reads only the one folder you pick
+  in Android's own folder picker — no storage or media permission — and each image is read once,
+  on-device, then forgotten. The Mac bridge's snapshots are signed with a key you pair by
+  comparing a fingerprint, and carry only percentages and reset times.
 - **Compare is native, not a browser.** Showing both providers side by side could have been two
   embedded web views. That would have required `INTERNET`, an in-app provider login, and would sit
   against both providers' terms — so the panes are rendered from your own local data instead.

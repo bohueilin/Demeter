@@ -1,9 +1,9 @@
 # Privacy Policy — Demeter (AI Usage Monitor)
 
-**Effective date:** July 14, 2026
-**Applies to:** Demeter — AI Usage Monitor, Android app version 0.1 (package `com.demeter.app`)
+**Effective date:** November 30, 2026
+**Applies to:** Demeter — AI Usage Monitor, Android app version 2.0 (package `com.demeter.app`)
 
-Demeter is a local-only Android app that helps you keep track of the AI usage allowances you enter for your ChatGPT/OpenAI and Claude/Anthropic accounts, and reminds you before those allowances reset. This policy explains, in plain language, what data the app handles and what it never does.
+Demeter is a local-only Android app that helps you keep track of the AI usage allowances of your ChatGPT, Claude, Gemini, Perplexity, and Muse accounts, and reminds you before those allowances reset. This policy explains, in plain language, what data the app handles and what it never does.
 
 The short version: **everything you put into Demeter stays on your device. The app makes no network connections of any kind.**
 
@@ -11,7 +11,9 @@ The short version: **everything you put into Demeter stays on your device. The a
 
 Demeter stores only the information you type or paste into it yourself:
 
-- **Usage evidence you enter.** Usage percentages, remaining amounts, reset times, and text you paste from a provider's usage page. Demeter never connects to any provider to fetch this — you supply it manually.
+- **Usage evidence.** Usage percentages, remaining amounts, and reset times — entered by you, pasted, read from a screenshot you take, or delivered by the optional Mac bridge you set up. Demeter never connects to any provider to fetch this.
+- **Screenshot Inbox records (only if you turn it on).** For each new screenshot in the one folder you choose, Demeter remembers that it looked at the file and what it found (for example "not a usage screen"). It never keeps the image or its text; for a usage screen it keeps only the parsed numbers.
+- **Mac bridge pairing (only if you set it up).** Your Mac's chosen name and its public key, which Demeter uses to check that snapshots really came from your Mac.
 - **Account nicknames.** Labels you choose to tell your monitored accounts apart (for example, "Work ChatGPT"). These are just names you pick; they do not need to be — and should not be — real email addresses or credentials.
 - **Reminder rules and settings.** Your thresholds, quiet hours, snooze choices, and notification preferences.
 - **Audit events.** A local log the app keeps so it can show you why a reminder fired, was suppressed, or was rescheduled.
@@ -38,7 +40,7 @@ Demeter requests only two permissions:
 - **Notifications (`POST_NOTIFICATIONS`).** Requested only when you turn on reminders, so the app can show them. If you decline, the app still works — you just won't get reminder notifications.
 - **Run at boot (`RECEIVE_BOOT_COMPLETED`).** Lets the app reschedule your reminders after the device restarts, since Android clears scheduled alarms on reboot.
 
-The app does not request the Internet permission, location, contacts, camera, microphone, storage, or any other permission.
+The app does not request the Internet permission, location, contacts, camera, microphone, storage, photos, or any other permission. The optional Screenshot Inbox and Mac bridge read only the specific folder you pick in Android's own folder picker; that access needs no permission, can be revoked by turning the feature off, and ends when you delete all data.
 
 ## 5. Data retention and deletion
 

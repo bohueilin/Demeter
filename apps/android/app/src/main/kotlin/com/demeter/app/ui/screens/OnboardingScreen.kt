@@ -40,9 +40,10 @@ fun OnboardingScreen(onContinueLocally: () -> Unit) {
             fontWeight = FontWeight.SemiBold,
         )
         Spacer(Modifier.height(20.dp))
-        Benefit("One glanceable place for your ChatGPT, Claude, and Gemini usage allowances.")
+        Benefit("One glanceable place for your ChatGPT, Claude, Gemini, Perplexity, and Muse usage allowances.")
         Benefit("Truthful reminders before resets — with the age of the data always visible.")
-        Benefit("Local-first. Demeter never asks for your provider passwords and does not connect to consumer accounts automatically.")
+        Benefit("Keeps itself current if you let it: a screenshot of a usage page, or a helper on your Mac, is all it needs.")
+        Benefit("Local-first. Demeter never asks for your provider passwords and has no network access.")
         Spacer(Modifier.height(32.dp))
         Button(onClick = onContinueLocally, modifier = Modifier.fillMaxWidth()) {
             Text("Continue locally")

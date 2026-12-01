@@ -17,9 +17,28 @@ Engineering-facing companion to [PRIVACY_POLICY.md](./PRIVACY_POLICY.md). This i
 | Reminder rules | Thresholds, lead times, quiet hours, snooze state, per-account enable flags, notification detail level | User-configured | Low sensitivity. |
 | Reminder schedules | Pending logical trigger times, requested alarm times | Derived | Low sensitivity. |
 | Audit events | Why a reminder was scheduled/suppressed/replaced/fired; timestamps (logical trigger, requested alarm, observed receiver, notification post, user open) | App-generated | May reference account nickname and usage values. Deleted with the owning account and by delete-all. |
-| App settings | Onboarding-complete flag, theme, privacy-mode flag, notification detail level default, last-used UI state | User-configured / app-generated | Low sensitivity. |
+| App settings | Onboarding-complete flag, theme, privacy-mode flag, notification detail level default, last-used UI state, automatic-capture switches and the granted folder URIs | User-configured / app-generated | Low sensitivity. |
+| Screenshot Inbox ledger | For each image file the inbox looked at: its document id, modified time, and outcome (imported / needs review / not a usage screen / unreadable) | App-generated | No image, no recognised text. Lets Demeter skip files it has already seen. |
+| Review queue | For a usage screenshot Demeter would not apply on its own: the parsed windows (label, percentage, reset time), the capture time, a guessed provider, and the reason | Derived on-device from a user's screenshot | Parsed values only — never the image or its full text. Deleted on Apply or Discard. |
+| Import records | Which evidence rows an automatic import wrote, so Undo can restore the prior state | App-generated | Low sensitivity. |
+| Mac bridge pairing | The bridge's user-visible name, its public key (SPKI), key fingerprint, last accepted sequence number and snapshot time, collector health text | From a pairing file the user confirmed by fingerprint | A public key is not a secret. No credential of any kind. |
+| Bridge window links | Which bridge-reported window updates which Demeter window | User-confirmed or auto-linked | Low sensitivity. |
 
-**Not stored, ever (v1):** credentials of any kind, provider emails/org IDs, screenshots or images, contacts, location, device identifiers used for tracking, network logs.
+**Not stored, ever:** credentials of any kind, provider emails/org IDs, screenshots or images (the Screenshot Inbox reads each image once in memory and keeps only parsed values), recognised screenshot text, contacts, location, device identifiers used for tracking, network logs.
+
+### Automatic capture (v2)
+
+- **Screenshot Inbox** is opt-in, with a disclosure before the system folder picker. Access is a
+  Storage Access Framework grant to the single folder the user picks (read-only, persisted). No
+  storage, media, or photo permission is requested. Only images modified after the moment the
+  inbox was enabled are considered. OCR runs on-device with the bundled ML Kit model.
+- **Mac bridge** delivers two small JSON files into a folder the user grants the same way. The
+  phone verifies an ECDSA P-256 signature against a key the user pinned by comparing a
+  fingerprint; unsigned, unpaired, replayed, or future-dated snapshots are rejected. Snapshots
+  carry percentages, window lengths, reset times, and plan labels only.
+- **Background work** uses plain JobScheduler (a persisted periodic job and a content-trigger job
+  on new images). WorkManager is deliberately not used because it merges network-state and
+  foreground-service permissions into the manifest.
 
 ## 2. Storage locations
 
@@ -56,10 +75,13 @@ Engineering-facing companion to [PRIVACY_POLICY.md](./PRIVACY_POLICY.md). This i
 | Permission | Why | When requested |
 |---|---|---|
 | `POST_NOTIFICATIONS` | Show reminder notifications | Contextually, at the moment the user first enables a reminder — never at first launch |
-| `RECEIVE_BOOT_COMPLETED` | Re-register inexact alarms/reminders after reboot | Install-time (normal permission, no prompt) |
+| `RECEIVE_BOOT_COMPLETED` | Re-register inexact alarms/reminders after reboot, and keep the persisted capture job | Install-time (normal permission, no prompt) |
 
 - **Removed/absent:** `INTERNET` (removed for v1 — verify absence in merged-manifest diff each release), `ACCESS_NETWORK_STATE`, exact-alarm permissions (`SCHEDULE_EXACT_ALARM`/`USE_EXACT_ALARM` — reminders are inexact by design), all storage/media/location/contacts permissions.
 - Release gate: merged-manifest permission audit must show exactly the two permissions above.
+- Exported components: the launcher activity (with the image share target) and the Quick Settings
+  tile service, which is bound only by the system through `BIND_QUICK_SETTINGS_TILE`. The job
+  service (`BIND_JOB_SERVICE`), widget provider, and all receivers are not exported.
 
 ## 6. What would change if cloud ever ships
 

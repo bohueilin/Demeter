@@ -131,6 +131,7 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             repo.recordEvidence(accountId, windowId, label, kind, capacity, resetAt, duration, source, note)
             container.reconciler.reconcile("evidence_change")
+            UsageWidget.refresh(getApplication())
             onDone()
         }
     }
@@ -139,6 +140,7 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             repo.saveRule(rule)
             container.reconciler.reconcile("rule_change")
+            UsageWidget.refresh(getApplication())
             onDone()
         }
     }
@@ -178,6 +180,7 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
                     ),
                 )
                 container.reconciler.reconcile("rule_change")
+                UsageWidget.refresh(getApplication())
             }
         }
     }
@@ -186,6 +189,7 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             repo.deleteWindow(accountId, windowId)
             container.reconciler.reconcile("window_removed")
+            UsageWidget.refresh(getApplication())
         }
     }
 
@@ -193,6 +197,7 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             repo.deleteAccount(accountId)
             container.reconciler.reconcile("account_deleted")
+            UsageWidget.refresh(getApplication())
             onDone()
         }
     }
@@ -200,6 +205,7 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
     fun seedSamples(onDone: () -> Unit = {}) {
         viewModelScope.launch {
             SampleData.seed(container.db)
+            UsageWidget.refresh(getApplication())
             onDone()
         }
     }
@@ -286,6 +292,7 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             container.reconciler.reconcile("evidence_change")
+            UsageWidget.refresh(getApplication())
             pendingWindows = emptyList()
             pendingWindowsAccountId = null
             onDone()

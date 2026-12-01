@@ -41,6 +41,19 @@ object TimeFormat {
         }
     }
 
+    /** "1d before reset", or "at reset" for the lead-0 notice. */
+    fun leadDescription(minutes: Int): String =
+        if (minutes == 0) "at reset" else "${leadPhrase(minutes)} before reset"
+
+    /** "3d, 1d before reset · at reset" — warnings first, the reset notice last. */
+    fun leadsDescription(leads: List<Int>): String {
+        val warnings = leads.filter { it > 0 }.sortedDescending()
+        return listOfNotNull(
+            warnings.takeIf { it.isNotEmpty() }?.joinToString(", ") { leadPhrase(it) }?.let { "$it before reset" },
+            "at reset".takeIf { 0 in leads },
+        ).joinToString(" · ")
+    }
+
     fun leadPhrase(minutes: Int): String = when {
         minutes % (24 * 60) == 0 -> "${minutes / (24 * 60)}d"
         minutes % 60 == 0 -> "${minutes / 60}h"

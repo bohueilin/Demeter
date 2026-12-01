@@ -245,15 +245,16 @@ fun providerLogoRes(provider: Provider): Int? = when (provider) {
 }
 
 /**
- * Identity colour per provider, chosen to clear 4.5:1 for white text (monograms) and 3:1 as
- * a selection border against its own 12% tint.
+ * Identity colour per provider. Each clears 3:1 as a selection border against its own 12%
+ * tint in both themes; the two monogram providers also clear 4.5:1 for white text
+ * (Perplexity 5.02:1, Muse 5.03:1).
  */
 fun providerAccent(provider: Provider): Color = when (provider) {
     Provider.OPENAI -> Color(0xFF10877A)
     Provider.ANTHROPIC -> Color(0xFFAD5528)
     Provider.GOOGLE -> Color(0xFF1A63DC)
-    Provider.PERPLEXITY -> Color(0xFF1B6E78)
-    Provider.MUSE -> Color(0xFF0A5CD6)
+    Provider.PERPLEXITY -> Color(0xFF1F7A85)
+    Provider.MUSE -> Color(0xFF0F67EC)
 }
 
 /**

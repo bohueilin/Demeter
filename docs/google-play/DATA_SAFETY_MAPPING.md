@@ -142,3 +142,21 @@ The app added a screenshot-import feature backed by **Google ML Kit bundled Text
 - **Images:** the app reads a user-picked (Photo Picker) or user-shared (share sheet) image once to extract text, then discards it. It is never stored in app storage or uploaded. No `READ_MEDIA_IMAGES` / storage permission is requested — the Android Photo Picker grants access only to the single chosen image.
 - **Third-party SDK note:** ML Kit bundles Google's `datatransport` telemetry component. Because the app declares **no INTERNET permission**, this component is structurally unable to send any data. If a reviewer asks about ML Kit/Google SDKs in the SDK index, the honest position is: on-device inference only, no data transmitted, network egress blocked at the manifest level.
 - **Permissions unchanged:** `POST_NOTIFICATIONS` + `RECEIVE_BOOT_COMPLETED` only.
+
+---
+
+## Update (v2.0.0) — Automatic capture
+
+Screenshot Inbox, Mac bridge, home-screen widget, and Quick Settings tile. **No Data safety answer changes:**
+
+- **Data collected / shared: still NONE (off device).** The Screenshot Inbox reads images from a
+  single user-chosen folder through a Storage Access Framework grant and runs OCR on-device; it
+  stores parsed values only, never images or text. The Mac bridge delivers signed JSON files into a
+  user-chosen folder; nothing is transmitted by the app. The merged manifest still has no `INTERNET`.
+- **Permissions unchanged:** `POST_NOTIFICATIONS` + `RECEIVE_BOOT_COMPLETED` only. SAF folder access
+  is not a permission and does not trigger the Photo and Video Permissions policy (no
+  `READ_MEDIA_IMAGES`).
+- **Review note for Play:** reading the Screenshots folder continuously has no precedent we know of.
+  Before a Play release, re-read the Photo and Video Permissions and User Data policies and be ready
+  to explain the user-initiated folder grant, the in-app disclosure shown before it, and that only
+  screenshots taken after enabling are read.

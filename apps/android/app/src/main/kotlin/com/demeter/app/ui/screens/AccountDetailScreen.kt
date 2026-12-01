@@ -157,7 +157,7 @@ fun AccountDetailScreen(
                 item {
                     Text(
                         "Next reminder: ${TimeFormat.untilPhrase(Instant.ofEpochSecond(nextScheduled!!.triggerAtEpochSec), now)} " +
-                            "(${TimeFormat.leadPhrase(nextScheduled!!.leadMinutes)} before reset). Delivery timing is best-effort on Android.",
+                            "(${TimeFormat.leadDescription(nextScheduled!!.leadMinutes)}). Delivery timing is best-effort on Android.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -226,7 +226,7 @@ fun AccountDetailScreen(
                                 when {
                                     rule == null || !rule.enabled -> "Reminders off"
                                     !notificationsOk -> "Reminder saved — notifications off in Android Settings"
-                                    else -> "Reminders on · ${rule.leadMinutes.joinToString { TimeFormat.leadPhrase(it) }} before reset"
+                                    else -> "Reminders on · ${TimeFormat.leadsDescription(rule.leadMinutes)}"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.weight(1f),
