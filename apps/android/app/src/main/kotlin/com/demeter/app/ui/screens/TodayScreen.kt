@@ -501,7 +501,7 @@ private fun SuggestedNextBanner(
                     append(" · ")
                     append(suggestion.label)
                     if (remaining != null) append(" — $remaining% left")
-                    suggestion.resetAt?.let { append(", resets ${TimeFormat.untilPhrase(it, now)}") }
+                    suggestion.resetAt?.let { append(", resets ${TimeFormat.untilReset(it, suggestion.resetTimeShown, now)}") }
                     // A prescriptive claim always carries the age of the evidence behind it.
                     append(" · updated ${TimeFormat.agoPhrase(suggestion.observedAt, now)}")
                 },
@@ -628,7 +628,7 @@ private fun AccountCard(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Text(
-                                TimeFormat.untilPhrase(it, now).replaceFirstChar { c -> c.uppercase() },
+                                TimeFormat.untilReset(it, primary.resetTimeShown, now).replaceFirstChar { c -> c.uppercase() },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

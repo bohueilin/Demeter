@@ -24,6 +24,27 @@ object TimeFormat {
     fun parsedResetLabel(target: Instant, timeShown: Boolean, zone: ZoneId = ZoneId.systemDefault()): String =
         if (timeShown) resetLabel(target, zone) else target.atZone(zone).format(DATE_ONLY) + " · time not shown"
 
+    /**
+     * The countdown for a window's reset. When the screen gave only a day ("resets on October
+     * 31"), the reset is any time that day, so count in days — "today", "tomorrow", "in 3 days" —
+     * never down to a midnight the provider never stated.
+     */
+    fun untilReset(
+        resetAt: Instant,
+        timeShown: Boolean,
+        now: Instant = Instant.now(),
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): String {
+        if (timeShown) return untilPhrase(resetAt, now)
+        val days = java.time.temporal.ChronoUnit.DAYS.between(now.atZone(zone).toLocalDate(), resetAt.atZone(zone).toLocalDate())
+        return when {
+            days < 0 -> "already passed"
+            days == 0L -> "today"
+            days == 1L -> "tomorrow"
+            else -> "in $days days"
+        }
+    }
+
     fun untilPhrase(target: Instant, now: Instant = Instant.now()): String {
         val d = Duration.between(now, target)
         if (d.isNegative) return "already passed"

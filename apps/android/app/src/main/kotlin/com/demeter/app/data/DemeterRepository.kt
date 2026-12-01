@@ -322,7 +322,8 @@ class DemeterRepository(
     suspend fun deleteWindow(accountId: String, windowId: String) {
         val latest = db.evidenceDao().latestForWindow(windowId) ?: return
         db.evidenceDao().insert(
-            latest.copy(rowId = 0, deleted = true, observedAtEpochSec = Instant.now().epochSecond),
+            // An explicit note, so a removal can never be mistaken for an Undo tombstone.
+            latest.copy(rowId = 0, deleted = true, observedAtEpochSec = Instant.now().epochSecond, note = "Removed by you"),
         )
         logEvent(accountId, windowId, "window_removed", "Usage window removed.")
     }
@@ -340,9 +341,12 @@ class DemeterRepository(
 
     fun bridgeLinks(): Flow<List<BridgeWindowLinkEntity>> = db.bridgeDao().links()
 
-    /** True when the window's latest row is a tombstone: the user removed it on purpose. */
+    /**
+     * True when the user removed the window on purpose. A tombstone an Undo wrote (the undone
+     * import had created the window) is not a removal: the window simply has no reading yet.
+     */
     suspend fun windowWasRemoved(windowId: String): Boolean =
-        db.evidenceDao().latestForWindow(windowId)?.deleted == true
+        db.evidenceDao().latestForWindow(windowId)?.let { it.deleted && it.note != UNDO_TOMBSTONE_NOTE } == true
 
     suspend fun pendingImport(id: String): PendingImportEntity? = db.inboxDao().pendingById(id)
 
@@ -439,10 +443,12 @@ class DemeterRepository(
                 accountId = accountId,
                 windowId = match?.id,
                 label = w.label,
-                kind = w.kind,
+                // A window already tracked keeps its kind: the parser's guess from a label must
+                // not turn the user's 5-hour session into a weekly window, or back.
+                kind = match?.kind ?: w.kind,
                 capacity = capacity,
                 resetAt = w.resetAt,
-                duration = w.kind.defaultDuration,
+                duration = match?.windowDuration ?: w.kind.defaultDuration,
                 source = source,
                 note = "Imported from a screenshot",
                 observedAt = capturedAt,

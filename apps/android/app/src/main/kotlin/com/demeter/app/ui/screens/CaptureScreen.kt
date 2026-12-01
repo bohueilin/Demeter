@@ -301,7 +301,7 @@ internal fun StatusLine(ok: Boolean, text: String, warning: Boolean = false) {
 }
 
 /**
- * The last week's automatic updates that can still be undone, each with its own Undo. The
+ * The last week's screenshot updates (automatic or confirmed in Review) that can still be undone, each with its own Undo. The
  * notification's Undo goes away when it is dismissed, and is never posted when notifications
  * are off; this list stays. An update a newer reading has replaced drops off, because undoing
  * it would put an older reading back on top.
@@ -310,7 +310,8 @@ internal fun StatusLine(ok: Boolean, text: String, warning: Boolean = false) {
 private fun RecentUpdates(rows: List<RecentImportRow>, now: Instant, onUndo: (String) -> Unit) {
     Spacer(Modifier.height(16.dp))
     Text(
-        "Recent automatic updates",
+        // Lists Review-confirmed imports too, so "automatic" would be wrong.
+        "Recent updates from screenshots",
         style = MaterialTheme.typography.labelLarge,
         modifier = Modifier.semantics { heading() },
     )

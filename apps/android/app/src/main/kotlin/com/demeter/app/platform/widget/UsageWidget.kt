@@ -172,7 +172,8 @@ object UsageWidget {
     internal fun describe(account: MonitoredAccount, w: UsageWindow?, now: Instant, zone: ZoneId): RowText {
         if (w == null) return RowText("—", "${account.provider.displayLabel} · no usage recorded yet", "")
         val reset = w.resetAt
-        val resetPassed = reset != null && !reset.isAfter(now)
+        // Same rule as the app: a reset the screen gave only as a day has passed once that day ends.
+        val resetPassed = w.resetHasPassed(now, zone)
         val cap = w.capacity
         val value = when {
             // Once the reset has passed, the old figure describes the previous cycle — showing
@@ -190,7 +191,7 @@ object UsageWidget {
                 val local = reset.atZone(zone)
                 // A screen that gave only a date is stored as local midnight; by the same
                 // rule as TimeFormat.resetLabel, show the day alone rather than a made-up 12:00 AM.
-                val dateOnly = local.hour == 0 && local.minute == 0
+                val dateOnly = !w.resetTimeShown || (local.hour == 0 && local.minute == 0)
                 val soon = Duration.between(now, reset) < Duration.ofDays(6)
                 "Resets " + when {
                     soon && dateOnly -> DAY.format(local)

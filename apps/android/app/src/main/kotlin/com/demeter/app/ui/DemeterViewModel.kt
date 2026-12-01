@@ -196,7 +196,10 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
 
     fun deleteAccount(accountId: String, onDone: () -> Unit = {}) {
         viewModelScope.launch {
-            repo.deleteAccount(accountId)
+            // A pass in flight would write the account's bridge links and evidence back.
+            val importIds = CapturePass.exclusive { repo.deleteAccount(accountId) }
+            // Their Undo notifications show the account's name and figures: they go too.
+            NotificationHelper.cancelImports(getApplication(), importIds)
             container.reconciler.reconcile("account_deleted")
             UsageWidget.refresh(getApplication())
             onDone()
@@ -290,6 +293,8 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
                     duration = w.kind.defaultDuration,
                     source = SourceType.SCREENSHOT,
                     note = "Imported from screenshot",
+                    // "Resets on October 31" gave no time: reminders must not claim midnight.
+                    resetTimeShown = w.resetTimeShown,
                 )
             }
             container.reconciler.reconcile("evidence_change")
@@ -443,16 +448,20 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
 
     fun disableScreenshotInbox() {
         val app = getApplication<Application>()
-        capture.screenshotTree?.let { FolderGrants.release(app, it) }
-        capture.screenshotTree = null
-        CaptureJobs.schedule(app)
-        captureChanged()
         viewModelScope.launch {
-            // Nothing should be left that could name the screenshots Demeter looked at: their
-            // ledger rows go, and so does the key behind them — unless the Mac bridge still
-            // keys its own file's row with it, which would then read its last snapshot again.
-            container.db.inboxDao().clearLedger(com.demeter.app.platform.capture.ScreenshotInbox.SOURCE)
-            if (capture.bridgeTree == null) com.demeter.app.platform.capture.ScreenshotInbox.forgetLedgerKey()
+            // Waits out a pass in flight, which could otherwise import a screenshot it had
+            // already read after the user said stop.
+            CapturePass.exclusive {
+                capture.screenshotTree?.let { FolderGrants.release(app, it) }
+                capture.screenshotTree = null
+                // Nothing should be left that could name the screenshots Demeter looked at: their
+                // ledger rows go, and so does the key behind them — unless the Mac bridge still
+                // keys its own file's row with it, which would then read its last snapshot again.
+                container.db.inboxDao().clearLedger(com.demeter.app.platform.capture.ScreenshotInbox.SOURCE)
+                if (capture.bridgeTree == null) com.demeter.app.platform.capture.ScreenshotInbox.forgetLedgerKey()
+            }
+            CaptureJobs.schedule(app)
+            captureChanged()
             repo.logEvent(null, null, "capture_disabled", "Screenshot Inbox turned off.")
         }
     }
@@ -534,6 +543,9 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
                 capture.bridgeUnlinkedJson = null
                 capture.bridgeTree?.let { FolderGrants.release(app, it) }
                 capture.bridgeTree = null
+                container.db.inboxDao().clearLedger(BridgeInbox.SOURCE)
+                // The last inbox off: the ledger key has nothing left to match.
+                if (capture.screenshotTree == null) com.demeter.app.platform.capture.ScreenshotInbox.forgetLedgerKey()
             }
             CaptureJobs.schedule(app)
             captureChanged()
@@ -619,7 +631,11 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             repo.logEvent(
                 null, null, "notification_permission",
-                if (granted) "Notification permission granted." else "Notification permission denied. Reminder rules stay saved but cannot post until it is fixed in Settings.",
+                if (granted) {
+                    "Notification permission granted."
+                } else {
+                    "Notification permission denied. Reminders and update notices can't appear until it is allowed in Settings."
+                },
             )
         }
     }

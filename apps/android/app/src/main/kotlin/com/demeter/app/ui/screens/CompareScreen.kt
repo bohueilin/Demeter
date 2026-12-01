@@ -258,7 +258,7 @@ private fun ComparePane(
                             maxLines = 2,
                         )
                         Text(
-                            TimeFormat.untilPhrase(it, now),
+                            TimeFormat.untilReset(it, primary.resetTimeShown, now),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

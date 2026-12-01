@@ -25,6 +25,21 @@ class TimeFormatTest {
     }
 
     @Test
+    fun `a day-only reset counts in days, never down to midnight`() {
+        val zone = java.time.ZoneId.of("America/Los_Angeles")
+        val oct31 = java.time.LocalDate.of(2026, 10, 31).atStartOfDay(zone).toInstant()
+        val at = { iso: String -> java.time.ZonedDateTime.parse(iso).toInstant() }
+        assertEquals("in 2 days", TimeFormat.untilReset(oct31, timeShown = false, now = at("2026-10-29T15:00-07:00[America/Los_Angeles]"), zone = zone))
+        assertEquals("tomorrow", TimeFormat.untilReset(oct31, timeShown = false, now = at("2026-10-30T23:30-07:00[America/Los_Angeles]"), zone = zone))
+        // Past midnight but still the reset day: the reset may be hours away, not "passed".
+        assertEquals("today", TimeFormat.untilReset(oct31, timeShown = false, now = at("2026-10-31T09:00-07:00[America/Los_Angeles]"), zone = zone))
+        assertEquals("already passed", TimeFormat.untilReset(oct31, timeShown = false, now = at("2026-11-01T08:00-08:00[America/Los_Angeles]"), zone = zone))
+        // A shown time keeps the exact countdown.
+        assertEquals(TimeFormat.untilPhrase(oct31, at("2026-10-30T23:30-07:00[America/Los_Angeles]")),
+            TimeFormat.untilReset(oct31, timeShown = true, now = at("2026-10-30T23:30-07:00[America/Los_Angeles]"), zone = zone))
+    }
+
+    @Test
     fun `a reset the screen gave only a day for never shows a clock time`() {
         val utc = java.time.ZoneOffset.UTC
         val inTwoDays = java.time.Instant.parse("2026-12-02T17:43:00Z")

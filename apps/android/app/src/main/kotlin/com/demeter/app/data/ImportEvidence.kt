@@ -9,6 +9,13 @@ import java.time.Instant
  * database so the rules can be tested on their own. Evidence is append-only: Undo never
  * deletes a row, it appends the one that should be current again — or nothing at all.
  */
+
+/**
+ * Marks a tombstone written by Undo (the import had created the window). Unlike a window the
+ * user removed, it must not stop the Mac bridge from feeding that window later.
+ */
+const val UNDO_TOMBSTONE_NOTE = "Removed — automatic import undone"
+
 internal object ImportEvidence {
 
     /** The evidence row ids an import record lists. */
@@ -48,7 +55,7 @@ internal object ImportEvidence {
         return if (before != null && !before.deleted) {
             before.copy(rowId = 0, note = "Restored — automatic import undone")
         } else {
-            imported.copy(rowId = 0, deleted = true, note = "Removed — automatic import undone")
+            imported.copy(rowId = 0, deleted = true, note = UNDO_TOMBSTONE_NOTE)
         }
     }
 

@@ -47,7 +47,10 @@ Carriers replace files atomically: write `<name>.tmp`, then rename over `<name>`
 The phone recomputes `key_id` from `public_key` and rejects the file if they differ. A
 pairing file is only ever a *proposal*: nothing is trusted until the user confirms the
 fingerprint in Demeter. Once paired, a different key for the same `bridge_id` requires the
-user to re-pair; envelopes signed by an unpaired key are ignored.
+user to re-pair; envelopes signed by an unpaired key are ignored. One key maps to exactly one
+pairing: a pairing file whose key is already pinned (for example a copy with a new
+`bridge_id`) is never offered, so a Mac set up again with its key kept but a new `bridge_id`
+must be unpaired and paired again.
 
 ## Snapshot envelope
 
@@ -133,7 +136,9 @@ window.
 5. Each window: unknown `provider` values and malformed numbers are skipped individually,
    never failing the whole envelope.
 
-Rejected envelopes change nothing and are recorded once in the audit log in plain language.
+Rejected envelopes change no evidence, no trust and no `seq`. Each is recorded once in the audit
+log in plain language, and the phone shows the latest refusal on the pairing ("Last snapshot
+ignored: …") so a broken bridge never looks healthy.
 
 ## What a bridge must never do
 

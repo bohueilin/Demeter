@@ -120,7 +120,14 @@ interface ReminderDao {
     @Query("SELECT * FROM scheduled_reminders WHERE requestCode = :requestCode")
     suspend fun scheduledByRequestCode(requestCode: Long): ScheduledReminderEntity?
 
-    @Query("UPDATE scheduled_reminders SET state = :state, reason = :reason, deliveredAtEpochSec = :deliveredAt WHERE requestCode = :requestCode")
+    /**
+     * Moves a reminder out of SCHEDULED. Guarded, so when the reconciler and an alarm reach the
+     * same row together, a DELIVERED row is never rewritten as CANCELLED (or the reverse).
+     */
+    @Query(
+        """UPDATE scheduled_reminders SET state = :state, reason = :reason, deliveredAtEpochSec = :deliveredAt
+           WHERE requestCode = :requestCode AND state = 'SCHEDULED'""",
+    )
     suspend fun updateScheduledState(requestCode: Long, state: String, reason: String?, deliveredAt: Long?)
 
     /**
