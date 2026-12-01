@@ -46,6 +46,14 @@ class CaptureSettings(context: Context) {
         get() = prefs.getString(KEY_BRIDGE_UNLINKED, null)
         set(value) = prefs.edit().putString(KEY_BRIDGE_UNLINKED, value).apply()
 
+    /**
+     * The Screenshots ledger has had its one-time tidy (see ScreenshotInbox.tidyPlan). Kept by
+     * "Delete all data": every row written after that is under the current key already.
+     */
+    var screenshotLedgerTidied: Boolean
+        get() = prefs.getBoolean(KEY_LEDGER_TIDIED, false)
+        set(value) = prefs.edit().putBoolean(KEY_LEDGER_TIDIED, value).apply()
+
     var lastPassAtEpochSec: Long
         get() = prefs.getLong(KEY_LAST_PASS, 0L)
         set(value) = prefs.edit().putLong(KEY_LAST_PASS, value).apply()
@@ -80,5 +88,6 @@ class CaptureSettings(context: Context) {
         const val KEY_BRIDGE_UNLINKED = "capture_bridge_unlinked"
         const val KEY_AUTO_REMINDERS = "auto_reminders"
         const val KEY_NUDGE_DISMISSED = "capture_nudge_dismissed"
+        const val KEY_LEDGER_TIDIED = "capture_screenshot_ledger_tidied"
     }
 }

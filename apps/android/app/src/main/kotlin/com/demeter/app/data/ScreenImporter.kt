@@ -40,6 +40,10 @@ object ScreenImporter {
     // Saving a screenshot, or cropping it straight from the preview, takes moments; a file saved
     // over later than this was edited after the fact.
     private val EDIT_SLACK: Duration = Duration.ofMinutes(5)
+    // "5 hour usage limit", "5-hour limit", "5h limit": the window's own length in its label.
+    private val LABEL_HOURS = Regex("""\b(\d{1,2})[\s-]*(?:hours?|hrs?|h)\b""", RegexOption.IGNORE_CASE)
+    // A reset shown to the minute may sit a minute past the span; an hour covers any rounding.
+    private val SPAN_SLACK: Duration = Duration.ofHours(1)
 
     /** When a screenshot was taken, and whether its file was saved over well after that. */
     data class Capture(val at: Instant, val changedLater: Boolean)
@@ -154,7 +158,12 @@ object ScreenImporter {
                 }
             }
             // A weekly reset weeks away is a misread date (OCR confuses "Jun" and "Jul"), not a fact.
-            val furthest = w.kind.defaultDuration?.plus(Duration.ofDays(1))
+            // A row that names its own span ("5 hour usage limit") can't reset later than that:
+            // a time alone the page had already passed rolls to tomorrow, and its figure is
+            // last cycle's. (Gemini's daily "Current usage" is a session too, so the kind can't say.)
+            val furthest = LABEL_HOURS.find(w.label)?.groupValues?.get(1)?.toLongOrNull()
+                ?.let { Duration.ofHours(it).plus(SPAN_SLACK) }
+                ?: w.kind.defaultDuration?.plus(Duration.ofDays(1))
             if (furthest != null && reset.isAfter(observedAt.plus(furthest))) {
                 return "The reset for ${w.label} is further off than a ${w.kind.displayLabel.lowercase()} window allows."
             }

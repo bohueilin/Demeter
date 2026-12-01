@@ -182,4 +182,28 @@ class ScreenshotInboxRulesTest {
             ScreenshotInbox.legacyLedgerKey("abc"),
         )
     }
+
+    @Test
+    fun `the one-time tidy leaves no plain SHA-256 row and keeps every row a listed file has`() {
+        val secret = ByteArray(32) { 7 }
+        val key = { id: String -> ScreenshotInbox.ledgerKey(id, secret) }
+        val legacy = ScreenshotInbox::legacyLedgerKey
+        val dir = "primary:Pictures/Screenshots/"
+        val listedOld = dir + "Screenshot_20261128-090000_Claude.png" // read by 2.0.0, still there
+        val listedNew = dir + "Screenshot_20261130-100000_Chrome.png" // read since
+        val both = dir + "Screenshot_20261129-090000_Gemini.png" // a downgrade left both rows
+        val deletedOld = dir + "Screenshot_20261127-090000_Bank.png" // read by 2.0.0, deleted since
+        val deletedNew = dir + "Screenshot_20261129-120000_Signal.png" // read since, deleted since
+        val rows = setOf(legacy(listedOld), key(listedNew), legacy(both), key(both), legacy(deletedOld), key(deletedNew))
+
+        val plan = ScreenshotInbox.tidyPlan(rows, listOf(listedOld, listedNew, both, dir + "Screenshot_new.png"), key)
+
+        assertEquals(mapOf(legacy(listedOld) to key(listedOld)), plan.rekey)
+        assertEquals(setOf(legacy(both), legacy(deletedOld), key(deletedNew)), plan.drop)
+        val after = rows - plan.drop - plan.rekey.keys + plan.rekey.values
+        assertEquals(setOf(key(listedOld), key(listedNew), key(both)), after)
+        // A second run finds nothing to do.
+        val again = ScreenshotInbox.tidyPlan(after, listOf(listedOld, listedNew, both), key)
+        assertTrue(again.rekey.isEmpty() && again.drop.isEmpty())
+    }
 }

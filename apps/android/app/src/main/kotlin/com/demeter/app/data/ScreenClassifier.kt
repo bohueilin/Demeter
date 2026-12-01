@@ -88,11 +88,22 @@ object ScreenClassifier {
             """(?:\d% left|\bused up|\bremaining not shown)\s*[·•.\-–]?\s*(?:resets\b|no reset time read\b)""",
         RegexOption.IGNORE_CASE,
     )
+    // The widget's age line ("as of 9:14 AM", "as of Nov 24", or before the figure on a one-line
+    // row) and its stale-row line. Its "Demeter" title can be cut short on a narrow widget, and
+    // these are then the only sign whose numbers they are. They count only when no app's own
+    // usage-screen phrase is on screen, so a provider page that says "as of" is still read.
+    private val WIDGET_OWN = Regex(
+        """^as of (?:\d{1,2}:\d{2}|[a-z]{3,9}\.? \d{1,2}\b)|\breset passed\s*[·•.\-–]?\s*check usage\b""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val USAGE_PHRASES = SIGNALS.filter { it.weight == 2 }
 
     fun classify(lines: List<OcrLine>): Result {
         val texts = lines.map { it.text.trim() }.filter { it.isNotEmpty() }
-        texts.firstOrNull { DEMETER_OWN.containsMatchIn(it) }
-            ?.let { return Result(null, Confidence.LOW, false, listOf("Demeter's own screen: $it")) }
+        val own = texts.firstOrNull { DEMETER_OWN.containsMatchIn(it) }
+            ?: texts.firstOrNull { WIDGET_OWN.containsMatchIn(it) }
+                ?.takeIf { texts.none { t -> USAGE_PHRASES.any { it.regex.containsMatchIn(t) } } }
+        own?.let { return Result(null, Confidence.LOW, false, listOf("Demeter's own screen: $it")) }
         val signals = mutableListOf<String>()
 
         val figure = texts.firstOrNull { USAGE_FIGURE.containsMatchIn(it) }
