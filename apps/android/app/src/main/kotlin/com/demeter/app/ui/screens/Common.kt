@@ -50,6 +50,7 @@ import com.demeter.app.R
 import com.demeter.app.platform.ProviderLinks
 import com.demeter.app.platform.TimeFormat
 import com.demeter.domain.model.EvidenceAxis
+import com.demeter.domain.model.MonitoredAccount
 import com.demeter.domain.model.Provider
 import com.demeter.domain.model.UsageAxis
 import com.demeter.domain.model.UsageWindow
@@ -258,6 +259,36 @@ fun headlineWindow(windows: List<UsageWindow>): UsageWindow? =
             .thenBy { if (it.label.contains("all", ignoreCase = true)) 0 else 1 }
             .thenBy { it.label },
     )
+
+/**
+ * The windows worth showing: a limit whose reset has passed says nothing about now, so it is
+ * left out rather than shown as expired. A window with no reset time stays — its figure holds.
+ */
+fun upcoming(windows: List<UsageWindow>, now: Instant, zone: ZoneId = ZoneId.systemDefault()): List<UsageWindow> =
+    windows.filterNot { it.resetHasPassed(now, zone) }
+
+/**
+ * Expired limits that will come round again and need a new reading. One-time checkpoints
+ * ("Full reset · Nov 6") don't return, so once passed they are simply gone.
+ */
+fun awaitingReading(windows: List<UsageWindow>, now: Instant, zone: ZoneId = ZoneId.systemDefault()): List<UsageWindow> =
+    windows.filter { it.kind != WindowKind.CUSTOM && it.resetHasPassed(now, zone) }
+
+/** Accounts by their soonest upcoming reset; those with none known keep their order at the end. */
+fun bySoonestReset(
+    accounts: List<MonitoredAccount>,
+    windows: Map<String, List<UsageWindow>>,
+    now: Instant,
+    zone: ZoneId = ZoneId.systemDefault(),
+): List<MonitoredAccount> = accounts.sortedWith(
+    compareBy(nullsLast()) { a -> headlineWindow(upcoming(windows[a.id].orEmpty(), now, zone))?.resetAt },
+)
+
+/** Stands in for the reset line when there is none. */
+fun noResetNote(window: UsageWindow): String =
+    if (window.label.startsWith("Antigravity")) "Reset is set when you first use it" else "No reset time known"
+
+const val NEEDS_READING = "No upcoming reset known. Open the usage page and take a screenshot to update."
 
 fun headlineRank(kind: WindowKind): Int = when (kind) {
     WindowKind.WEEKLY -> 0

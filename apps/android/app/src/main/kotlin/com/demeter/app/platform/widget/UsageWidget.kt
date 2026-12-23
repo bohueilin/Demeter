@@ -14,6 +14,8 @@ import com.demeter.app.DemeterApp
 import com.demeter.app.MainActivity
 import com.demeter.app.R
 import com.demeter.app.ui.screens.headlineWindow
+import com.demeter.app.ui.screens.noResetNote
+import com.demeter.app.ui.screens.upcoming
 import com.demeter.domain.model.CapacityState
 import com.demeter.domain.model.DashboardPolicy
 import com.demeter.domain.model.MonitoredAccount
@@ -85,7 +87,7 @@ object UsageWidget {
         val zone = ZoneId.systemDefault()
         val windows = repo.windowStatesOnce().map { it.at(now) }.groupBy { it.accountId }
         val accounts = byNeed(repo.accounts().first(), windows, now)
-        val headline = accounts.associate { it.id to headlineWindow(windows[it.id].orEmpty()) }
+        val headline = accounts.associate { it.id to leadWindow(windows[it.id].orEmpty(), now, ZoneId.systemDefault()) }
         val open = PendingIntent.getActivity(
             app,
             0,
@@ -176,6 +178,10 @@ object UsageWidget {
         }
     }
 
+    /** The upcoming window an account leads with; an expired one only when it has nothing else. */
+    internal fun leadWindow(windows: List<UsageWindow>, now: Instant, zone: ZoneId): UsageWindow? =
+        headlineWindow(upcoming(windows, now, zone)) ?: headlineWindow(windows)
+
     internal data class Heights(val landscapeDp: Int, val portraitDp: Int)
 
     /**
@@ -203,7 +209,7 @@ object UsageWidget {
         windows: Map<String, List<UsageWindow>>,
         now: Instant,
     ): List<MonitoredAccount> {
-        val headline = accounts.associate { it.id to headlineWindow(windows[it.id].orEmpty()) }
+        val headline = accounts.associate { it.id to leadWindow(windows[it.id].orEmpty(), now, ZoneId.systemDefault()) }
         fun rank(a: MonitoredAccount): Int {
             val w = headline[a.id] ?: return 5
             return when (DashboardPolicy.usageAxis(w, now)) {
@@ -253,21 +259,18 @@ object UsageWidget {
     internal fun describe(account: MonitoredAccount, w: UsageWindow?, now: Instant, zone: ZoneId): RowText {
         if (w == null) return RowText("—", "${account.provider.displayLabel} · no usage recorded yet", "")
         val reset = w.resetAt
-        // Same rule as the app: a reset the screen gave only as a day has passed once that day ends.
-        val resetPassed = w.resetHasPassed(now, zone)
+        // Expired, with nothing current to show instead: no old figure, date or age. Same rule as
+        // the app: a reset the screen gave only as a day has passed once that day ends.
+        if (w.resetHasPassed(now, zone)) return RowText("—", "Needs a new reading", "")
         val cap = w.capacity
         val value = when {
-            // Once the reset has passed, the old figure describes the previous cycle — showing
-            // it would overstate what was used, so the value says what is actually known.
-            resetPassed -> "Reset"
             cap is CapacityState.Known -> "${cap.remainingPercent}% left"
             cap is CapacityState.Exhausted -> "Used up"
             w.projection != null -> "New cycle"
             else -> "—"
         }
         val resetPart = when {
-            reset == null -> "No reset time"
-            resetPassed -> "Reset passed · check usage"
+            reset == null -> noResetNote(w)
             else -> {
                 val local = reset.atZone(zone)
                 // A screen that gave only a date is stored as local midnight; by the same

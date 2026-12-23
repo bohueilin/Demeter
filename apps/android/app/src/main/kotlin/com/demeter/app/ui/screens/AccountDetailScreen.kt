@@ -77,7 +77,9 @@ fun AccountDetailScreen(
 
     // Fixed order: session windows first, then weekly/monthly/etc; within a kind, the
     // soonest reset first and no-reset windows last (e.g. Current session → All models → Fable only).
-    val windows = allWindows.filter { it.accountId == accountId }
+    val recorded = allWindows.filter { it.accountId == accountId }
+    val waiting = awaitingReading(recorded, now)
+    val windows = upcoming(recorded, now)
         .sortedWith(
             compareBy<UsageWindow> { windowKindOrder(it.kind) }
                 .thenBy(nullsLast()) { it.resetAt },
@@ -119,8 +121,8 @@ fun AccountDetailScreen(
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
-                        onClick = { onUpdateUsage(accountId, windows.firstOrNull()?.id) },
-                        enabled = windows.isNotEmpty(),
+                        onClick = { onUpdateUsage(accountId, (windows + waiting).firstOrNull()?.id) },
+                        enabled = windows.isNotEmpty() || waiting.isNotEmpty(),
                     ) {
                         Icon(Icons.Filled.Edit, contentDescription = null)
                         Spacer(Modifier.width(6.dp))
@@ -193,7 +195,7 @@ fun AccountDetailScreen(
                                     TimeFormat.untilReset(it, window.resetTimeShown, now),
                                 style = MaterialTheme.typography.bodyMedium,
                             )
-                        }
+                        } ?: Text(noResetNote(window), style = MaterialTheme.typography.bodyMedium)
                         window.projection?.let { p ->
                             Text(
                                 "Projected from the reset you last recorded (${TimeFormat.resetLabel(p.lastObservedReset)}). " +
@@ -239,6 +241,27 @@ fun AccountDetailScreen(
                             )
                             FilledTonalButton(onClick = { onEditReminder(accountId, window.id) }) {
                                 Text(if (rule == null) "Set up" else "Edit")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Expired limits keep a way to update them, but no old figures or dates.
+            if (waiting.isNotEmpty()) {
+                item {
+                    Column {
+                        Text(
+                            "Waiting for a new reading",
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.semantics { heading() },
+                        )
+                        waiting.forEach { w ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(w.label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                                IconButton(onClick = { onUpdateUsage(accountId, w.id) }) {
+                                    Icon(Icons.Filled.Edit, contentDescription = "Update ${w.label}")
+                                }
                             }
                         }
                     }

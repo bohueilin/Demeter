@@ -220,15 +220,15 @@ private fun ComparePane(
 
             val mine = windows.filter { it.accountId == account.id }
             // Same rule as the Today cards: lead with the weekly budget, not the 5-hour session.
-            val primary = headlineWindow(mine)
+            val primary = headlineWindow(upcoming(mine, now))
 
             if (primary == null) {
                 Text(
-                    "No usage windows yet.",
+                    if (mine.isEmpty()) "No usage windows yet." else NEEDS_READING,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                TextButton(onClick = { onOpenAccount(account.id) }) { Text("Add usage") }
+                TextButton(onClick = { onOpenAccount(account.id) }) { Text(if (mine.isEmpty()) "Add usage" else "Open account") }
                 return@Column
             }
 
@@ -267,7 +267,7 @@ private fun ComparePane(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                    }
+                    } ?: Text(noResetNote(primary), style = MaterialTheme.typography.bodySmall)
                     // Same contract as the Today cards: status and evidence age are always
                     // carried by icon + text, never by ring color alone.
                     Spacer(Modifier.height(6.dp))

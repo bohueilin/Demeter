@@ -71,8 +71,8 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
                     val providerLabel = runCatching { Provider.valueOf(a.provider).displayLabel }
                         .getOrDefault(a.provider)
                     appendLine("$providerLabel — ${a.nickname}")
-                    val mine = latest.filter { it.accountId == a.id }
-                    if (mine.isEmpty()) appendLine("  (no usage windows recorded)")
+                    val mine = com.demeter.app.ui.screens.upcoming(latest.filter { it.accountId == a.id }, now)
+                    if (mine.isEmpty()) appendLine("  (no upcoming reset known)")
                     mine.forEach { w ->
                         val capacity = when (val c = w.capacity) {
                             is CapacityState.Known -> "${c.remainingPercent}% left"

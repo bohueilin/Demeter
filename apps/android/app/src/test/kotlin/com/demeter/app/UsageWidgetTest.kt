@@ -87,8 +87,38 @@ class UsageWidgetTest {
     @Test
     fun aPassedResetNeverShowsLastCyclesFigure() {
         val row = UsageWidget.describe(account("a"), window("a", resetAt = now.minus(Duration.ofHours(2))), now, la)
-        assertEquals("Reset", row.value)
-        assertEquals("Reset passed · check usage", row.reset)
+        assertEquals(UsageWidget.RowText("—", "Needs a new reading", ""), row)
+    }
+
+    @Test
+    fun anExpiredLimitNeverHidesOneThatIsStillAhead() {
+        // The owner's Gemini card: the app's weekly limit expired in August, Antigravity's is live.
+        val expired = window("g", resetAt = now.minus(Duration.ofDays(70))).copy(id = "app", label = "Weekly limit")
+        val live = window("g", resetAt = null).copy(id = "anti", label = "Antigravity weekly")
+        assertEquals("anti", UsageWidget.leadWindow(listOf(expired, live), now, la)?.id)
+        assertEquals("app", UsageWidget.leadWindow(listOf(expired), now, la)?.id)
+        assertEquals("Reset is set when you first use it", UsageWidget.describe(account("g"), live, now, la).reset)
+    }
+
+    @Test
+    fun onlyLimitsThatComeRoundAgainWaitForAReading() {
+        val weekly = window("a", resetAt = now.minus(Duration.ofDays(1)))
+        val oneTime = weekly.copy(id = "once", label = "Full reset · Nov 6", kind = WindowKind.CUSTOM)
+        val ahead = window("a").copy(id = "ahead")
+        val all = listOf(weekly, oneTime, ahead)
+        assertEquals(listOf("ahead"), com.demeter.app.ui.screens.upcoming(all, now, la).map { it.id })
+        assertEquals(listOf(weekly.id), com.demeter.app.ui.screens.awaitingReading(all, now, la).map { it.id })
+    }
+
+    @Test
+    fun cardsAreOrderedByTheSoonestUpcomingReset() {
+        val windows = mapOf(
+            "expired" to listOf(window("expired", resetAt = now.minus(Duration.ofDays(1)))),
+            "later" to listOf(window("later", resetAt = now.plus(Duration.ofDays(6)))),
+            "soon" to listOf(window("soon", resetAt = now.plus(Duration.ofDays(3)))),
+        )
+        val order = com.demeter.app.ui.screens.bySoonestReset(listOf("expired", "later", "soon").map(::account), windows, now, la)
+        assertEquals(listOf("soon", "later", "expired"), order.map { it.id })
     }
 
     @Test

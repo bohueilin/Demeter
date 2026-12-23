@@ -221,10 +221,10 @@ fun TodayScreen(
                         )
                     }
                 }
-                items(accounts, key = { it.id }) { account ->
+                items(bySoonestReset(accounts, windowsByAccount, now), key = { it.id }) { account ->
                     AccountCard(
                         account = account,
-                        windows = windowsByAccount[account.id].orEmpty(),
+                        recorded = windowsByAccount[account.id].orEmpty(),
                         rules = rules,
                         hero = accounts.size == 1,
                         now = now,
@@ -245,7 +245,7 @@ fun TodayScreen(
  * "Fable only 92% left · Current session 8% left". Only windows with a real percentage
  * appear — reset-only checkpoints would just add noise here.
  */
-private fun secondaryLine(windows: List<UsageWindow>, primary: UsageWindow, now: Instant): String? {
+private fun secondaryLine(windows: List<UsageWindow>, primary: UsageWindow): String? {
     val others = windows
         .filter { it.id != primary.id }
         .filter { it.capacity is CapacityState.Known || it.capacity is CapacityState.Exhausted }
@@ -255,8 +255,6 @@ private fun secondaryLine(windows: List<UsageWindow>, primary: UsageWindow, now:
     return others.joinToString(" · ") { w ->
         val cap = w.capacity
         val remaining = when {
-            // Its figure belongs to a cycle that already ended.
-            resetPassed(w, now) -> "has reset"
             cap is CapacityState.Known -> "${cap.remainingPercent}% left"
             else -> "used up"
         }
@@ -540,7 +538,7 @@ private fun EmptyToday(modifier: Modifier = Modifier, onAddAccount: () -> Unit, 
 @Composable
 private fun AccountCard(
     account: MonitoredAccount,
-    windows: List<UsageWindow>,
+    recorded: List<UsageWindow>,
     rules: List<ReminderRule>,
     hero: Boolean,
     now: Instant,
@@ -549,6 +547,8 @@ private fun AccountCard(
     onQuickReminders: (UsageWindow) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // Only what is current or still to come: an expired reset is never shown.
+    val windows = upcoming(recorded, now)
     // Lead with the weekly budget rather than the churning 5-hour session (see headlineWindow).
     val primary = headlineWindow(windows)
     val context = LocalContext.current
@@ -601,10 +601,15 @@ private fun AccountCard(
             if (primary == null) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "No usage windows yet — tap to add one.",
+                    if (recorded.isEmpty()) "No usage windows yet — tap to add one." else NEEDS_READING,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (recorded.isNotEmpty()) {
+                    TextButton(onClick = { openUsagePage(context, account.provider) }) {
+                        Text("Open ${account.provider.displayLabel} usage page")
+                    }
+                }
             } else {
                 Spacer(Modifier.height(12.dp))
                 val axis = DashboardPolicy.usageAxis(primary, now)
@@ -633,14 +638,18 @@ private fun AccountCard(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                        }
+                        } ?: Text(
+                            noResetNote(primary),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                         Spacer(Modifier.height(8.dp))
                         Badge(badge)
                     }
                 }
                 Spacer(Modifier.height(10.dp))
                 Badge(evidenceBadge(com.demeter.domain.model.FreshnessPolicy.evidenceAxis(primary.observedAt, primary.effectiveDuration, now), primary, now))
-                secondaryLine(windows, primary, now)?.let { note ->
+                secondaryLine(windows, primary)?.let { note ->
                     Spacer(Modifier.height(8.dp))
                     Text(
                         note,
