@@ -280,9 +280,15 @@ fun leadWindow(windows: List<UsageWindow>, now: Instant, zone: ZoneId = ZoneId.s
     headlineWindow(upcoming(windows, now, zone)) ?: headlineWindow(windows)
 
 /**
+ * Whether an account competes for "what to use next". Perplexity is tracked for reference: it
+ * always sits last, with no rank, and is never suggested.
+ */
+fun isRanked(account: MonitoredAccount): Boolean = account.provider != Provider.PERPLEXITY
+
+/**
  * Accounts by what to use next: most left against the soonest reset first (see
  * DashboardPolicy.capacityAtRisk), then figures with nothing to lose yet, then used-up ones by
- * how soon they return, then expired, then never read. Ties keep their order. Today and the
+ * how soon they return, then expired, then never read, and unranked ones last. Ties keep their order. Today and the
  * widget both use this.
  */
 fun byUrgency(
@@ -294,6 +300,7 @@ fun byUrgency(
     val lead = accounts.associate { it.id to leadWindow(windows[it.id].orEmpty(), now, zone) }
     fun score(a: MonitoredAccount) = lead[a.id]?.let { DashboardPolicy.capacityAtRisk(it, now, zone) } ?: 0.0
     fun tier(a: MonitoredAccount): Int {
+        if (!isRanked(a)) return 5
         val w = lead[a.id] ?: return 4
         return when (DashboardPolicy.usageAxis(w, now, zone)) {
             UsageAxis.RESET_PASSED -> 3

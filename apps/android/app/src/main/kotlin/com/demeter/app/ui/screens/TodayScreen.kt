@@ -117,7 +117,7 @@ fun TodayScreen(
     val windowsByAccount = windows.groupBy { it.accountId }
     // Among what each card leads with, so the banner and the first card always agree.
     val suggestion = DashboardPolicy.suggestedNext(
-        accounts.mapNotNull { headlineWindow(upcoming(windowsByAccount[it.id].orEmpty(), now)) }, now,
+        accounts.filter(::isRanked).mapNotNull { headlineWindow(upcoming(windowsByAccount[it.id].orEmpty(), now)) }, now,
     )
 
     // Quick reminder picker target: an account plus its headline window.
@@ -233,7 +233,7 @@ fun TodayScreen(
                         account = account,
                         recorded = windowsByAccount[account.id].orEmpty(),
                         rules = rules,
-                        rank = (ranked.indexOf(account) + 1).takeIf { accounts.size > 1 },
+                        rank = (ranked.indexOf(account) + 1).takeIf { isRanked(account) && accounts.count(::isRanked) > 1 },
                         suggested = suggestion?.accountId == account.id,
                         hero = accounts.size == 1,
                         now = now,

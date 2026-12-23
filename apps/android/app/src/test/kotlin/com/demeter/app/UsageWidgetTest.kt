@@ -111,6 +111,17 @@ class UsageWidgetTest {
     }
 
     @Test
+    fun perplexityAlwaysComesLast() {
+        val pplx = MonitoredAccount("pplx", Provider.PERPLEXITY, "Perplexity", Instant.EPOCH)
+        val windows = mapOf(
+            "pplx" to listOf(window("pplx", CapacityState.Known(99), resetAt = now.plus(Duration.ofHours(2)))),
+            "used" to listOf(window("used", CapacityState.Exhausted)),
+        )
+        val order = com.demeter.app.ui.screens.byUrgency(listOf(pplx, account("used"), account("empty")), windows, now, la)
+        assertEquals(listOf("used", "empty", "pplx"), order.map { it.id })
+    }
+
+    @Test
     fun cardsAreOrderedByWhatToUseNext() {
         val windows = mapOf(
             "expired" to listOf(window("expired", resetAt = now.minus(Duration.ofDays(1)))),
