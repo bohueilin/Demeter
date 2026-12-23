@@ -36,6 +36,7 @@ object UsageScreenParser {
         val resetTimeShown: Boolean = true,
     )
 
+    private val NAMED_RESET = Regex("""^((?:weekly|daily|monthly|session)\s+(?:usage\s+)?limit)\s+resets\b""", RegexOption.IGNORE_CASE)
     private val PCT = Regex("""(\d{1,3})\s*%""")
     private val USED_HINT = Regex("""%\s*u""", RegexOption.IGNORE_CASE)
     private val REMAINING_HINT = Regex("""%\s*(r|l)""", RegexOption.IGNORE_CASE)
@@ -147,7 +148,7 @@ object UsageScreenParser {
                 .maxByOrNull { it.cy }
                 ?.let { usableLabel(it.text) }
             // No trustworthy label near this percentage → it's noise, not a window. Skip it.
-            val label = inlineLabel ?: sameRowLabel ?: aboveLabel ?: return@forEachIndexed
+            val nearby = inlineLabel ?: sameRowLabel ?: aboveLabel ?: return@forEachIndexed
 
             // Reset = the reset/"unused" line beneath this row but above the next window's row.
             val nextCy = pctLines.getOrNull(idx + 1)?.cy ?: Float.MAX_VALUE
@@ -157,6 +158,9 @@ object UsageScreenParser {
                 .minByOrNull { it.cy }
             val resetText = resetLine?.text?.trim()
             val reset = resetText?.let { parseReset(it, now, zone) }
+            // Muse: "Free plan | 24% used" over "Weekly limit resets on Dec 24". The reset line
+            // names the limit; what sits beside the number is only the plan.
+            val label = resetText?.let { NAMED_RESET.find(it)?.groupValues?.get(1) } ?: nearby
 
             result += ParsedWindow(
                 label = label,

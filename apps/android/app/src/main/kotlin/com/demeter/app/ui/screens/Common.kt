@@ -317,7 +317,7 @@ fun paceNote(window: UsageWindow, now: Instant): String? =
 /** What a card without a current reading asks for, naming the page when Demeter knows it. */
 fun needsReading(provider: Provider): String =
     if (provider == Provider.MUSE) {
-        "No current reading. In Muse, open Settings, then Usage, and take a screenshot. Or tap to enter it."
+        "No current reading. In Muse, open Settings and take a screenshot. Or tap to enter it."
     } else {
         "No current reading. Open the usage page and take a screenshot. Or tap to enter it."
     }
@@ -338,7 +338,8 @@ fun providerLogoRes(provider: Provider): Int? = when (provider) {
     Provider.OPENAI -> R.drawable.ic_provider_openai
     Provider.ANTHROPIC -> R.drawable.ic_provider_anthropic
     Provider.GOOGLE -> R.drawable.ic_provider_google
-    Provider.PERPLEXITY, Provider.MUSE -> null
+    Provider.MUSE -> R.drawable.ic_provider_muse
+    Provider.PERPLEXITY -> null
 }
 
 /**

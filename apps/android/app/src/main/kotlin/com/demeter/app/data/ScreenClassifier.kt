@@ -65,6 +65,10 @@ object ScreenClassifier {
         Signal(Provider.MUSE, 3, "muse", """\bmuse\b"""),
         Signal(Provider.MUSE, 3, "meta ai", """\bmeta ai\b"""),
         Signal(Provider.MUSE, 2, "muse tokens", """\bmuse tokens\b"""),
+        // Its Settings screen shows the usage row but never the app's name; these entries are its own.
+        Signal(Provider.MUSE, 2, "secure credentials store", """^secure credentials store$"""),
+        Signal(Provider.MUSE, 2, "messaging channels", """^messaging channels$"""),
+        Signal(Provider.MUSE, 2, "voice and avatar", """^voice and avatar$"""),
         Signal(Provider.MUSE, 2, "additional tokens", """\badditional tokens\b"""),
     ) + listOf(Provider.GOOGLE, Provider.PERPLEXITY, Provider.MUSE).map {
         Signal(it, 1, "weekly limit", """\bweekly limit\b""")
