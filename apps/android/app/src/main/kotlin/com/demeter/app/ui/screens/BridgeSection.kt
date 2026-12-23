@@ -138,7 +138,7 @@ internal fun BridgeSection(viewModel: DemeterViewModel) {
     }
 
     Text(
-        "A small helper on your Mac asks Codex for its own usage report and hands Demeter a signed " +
+        "A small helper on your Mac asks Codex, Claude Code and Antigravity for their own usage reports and hands Demeter a signed " +
             "snapshot — exact reset times and what remains, with no typing. It never touches " +
             "passwords, tokens, or cookies.",
         style = MaterialTheme.typography.bodyMedium,

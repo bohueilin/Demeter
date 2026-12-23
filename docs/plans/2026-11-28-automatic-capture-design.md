@@ -15,6 +15,13 @@ are marked **[spike]**.
 - **Personal use first, Google Play later if it earns it.** Everything is built from documented,
   permissionless Android mechanisms so nothing must be removed for Play; the two personal-only
   pieces are named in §10.
+- **Update 2026-12-23: S1 is now positive, and Gemini models have a feed.** The Mac's Claude Code
+  login is now `claude.ai` / `max`, and `claude -p "/usage"` returns the all-models and Fable weeks.
+  Google's Antigravity CLI reports its Gemini-model limits with `agy --print /usage
+  --output-format json`; that quota is Antigravity's, reported by third parties to be separate from
+  the Gemini app's, which still has no feed. In the first three weeks 47 of 2,115 snapshots reached
+  the phone over USB, so the helper now also delivers over Wireless debugging. What follows on S1 is
+  the original finding.
 - **Spike S1 is negative as the Mac is configured today.** In the owner's own Terminal,
   `claude auth status` reports `authMethod: oauth_token` with no subscription type, and
   `claude -p "/usage"` returned only session-cost text — no `usage_report`. Anthropic documents

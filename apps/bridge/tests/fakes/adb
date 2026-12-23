@@ -5,6 +5,7 @@ FAKE_ADB_DEVICES: comma-separated serial:state pairs, e.g. "4B11:device,emulator
 FAKE_ADB_ROOT: folder standing in for the phone's filesystem root
 FAKE_ADB_LOG: file that receives each invocation's arguments as a JSON line
 FAKE_ADB_FAIL_PUSH: when set, every push fails
+FAKE_ADB_MDNS: lines `adb mdns services` lists; FAKE_ADB_SERIALNO: what every device says it is
 """
 import json
 import os
@@ -23,6 +24,13 @@ if args == ["devices"]:
     print()
     sys.exit(0)
 
+if args == ["mdns", "services"]:
+    print("List of discovered mdns services\n" + os.environ.get("FAKE_ADB_MDNS", ""))
+    sys.exit(0)
+if args[0] == "connect":
+    print(f"connected to {args[1]}")
+    sys.exit(0)
+
 root = os.environ["FAKE_ADB_ROOT"]
 
 
@@ -32,7 +40,9 @@ def local(phone_path):
 
 if args[0] == "-s":
     args = args[2:]
-if args[:3] == ["shell", "mkdir", "-p"]:
+if args == ["shell", "getprop", "ro.serialno"]:
+    print(os.environ.get("FAKE_ADB_SERIALNO", ""))
+elif args[:3] == ["shell", "mkdir", "-p"]:
     os.makedirs(local(args[3]), exist_ok=True)
 elif args[0] == "push":
     if os.environ.get("FAKE_ADB_FAIL_PUSH"):

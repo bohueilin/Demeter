@@ -270,6 +270,31 @@ class BridgeLinkingTest {
     }
 
     @Test
+    fun claudesTwoWeeksGoToTheWindowsNamedAfterThem() {
+        val windows = listOf(window("w1", work), window("w2", work, label = "Fable only"))
+        val allModels = fable.copy(windowKey = "ANTHROPIC/claude/all models/10080", label = "Claude weekly (all models)")
+        assertEquals("w1", BridgeInbox.autoTarget(allModels, true, listOf(work), windows, emptyList())?.windowId)
+        assertEquals("w2", BridgeInbox.autoTarget(fable, true, listOf(work), windows, emptyList())?.windowId)
+        // A name match never takes a window something else feeds, nor guesses between accounts.
+        assertNull(BridgeInbox.autoTarget(fable, true, listOf(work), windows, listOf(fedBy(allModels.windowKey, "w2"))))
+        assertNull(BridgeInbox.autoTarget(fable, true, listOf(work, home), windows, emptyList()))
+    }
+
+    @Test
+    fun antigravityNeverTakesOverTheGeminiAppsWindow() {
+        val gemini = MonitoredAccount("gem", Provider.GOOGLE, "Gemini", at)
+        val question = BridgeInbox.questionFor("GOOGLE/antigravity/gemini/10080", "mac-1")!!
+        assertEquals("Antigravity weekly", question.label)
+        val appLimit = window("g1", gemini, label = "Weekly limit")
+        val first = BridgeInbox.autoTarget(question, false, listOf(gemini), listOf(appLimit), emptyList())
+        assertEquals("gem" to null, first?.let { it.accountId to it.windowId })
+        val own = window("g2", gemini, label = "Antigravity weekly")
+        assertEquals("g2", BridgeInbox.autoTarget(question, false, listOf(gemini), listOf(appLimit, own), emptyList())?.windowId)
+        // Nor does it take the card's headline from the app's own limit.
+        assertEquals("g1", com.demeter.app.ui.screens.headlineWindow(listOf(own, appLimit))?.id)
+    }
+
+    @Test
     fun theUserIsOfferedEveryFreeWindowOfThatLengthOrSomethingNew() {
         val windows = listOf(
             window("w1", work),

@@ -36,6 +36,9 @@ object BridgeInbox {
 
     const val SOURCE = "BRIDGE"
 
+    /** The Mac helper's collector for Gemini models in Google's Antigravity CLI. */
+    private const val ANTIGRAVITY = "antigravity"
+
     /** Starts a pairing's lastStatus when the latest snapshot was refused, so the screen can flag it. */
     const val IGNORED = "Last snapshot ignored: "
 
@@ -410,13 +413,40 @@ object BridgeInbox {
         windows: List<UsageWindow>,
         links: List<BridgeWindowLinkEntity>,
     ): LinkTarget? {
-        if (ambiguous) return null
         val account = accounts.filter { it.provider == question.provider }.singleOrNull() ?: return null
         val sameKind = windows.filter { it.accountId == account.id && it.kind == kindFor(question.windowMinutes) }
+        val fedByOthers = links.filter { it.windowKey != question.windowKey }.map { it.windowId }.toSet()
+        fun on(w: UsageWindow) = LinkTarget(account.id, w.id, "${w.label} on ${account.nickname}")
+        // A name match settles it even between two weekly limits: Claude's "Fable" week belongs to
+        // "Fable only", its all-models week to "All models".
+        val name = distinctiveName(question.windowKey)
+        if (name != null) {
+            val named = sameKind.filter { it.label.contains(name, ignoreCase = true) }
+            named.singleOrNull()?.takeIf { it.id !in fedByOthers }?.let { return on(it) }
+        }
+        // Antigravity's quota is not the Gemini app's: it never takes over a window it isn't named
+        // after, and gets its own instead.
+        if (isAntigravity(question.windowKey)) {
+            return LinkTarget(account.id, null, "a new window on ${account.nickname}")
+        }
+        if (ambiguous) return null
         if (sameKind.isEmpty()) return LinkTarget(account.id, null, "a new window on ${account.nickname}")
         val only = sameKind.singleOrNull() ?: return null
-        val fedByAnother = links.any { it.windowId == only.id && it.windowKey != question.windowKey }
-        return if (fedByAnother) null else LinkTarget(account.id, only.id, "${only.label} on ${account.nickname}")
+        return if (only.id in fedByOthers) null else on(only)
+    }
+
+    private fun isAntigravity(windowKey: String) = windowKey.split('/').getOrNull(1) == ANTIGRAVITY
+
+    /** The words that single this window out among others of its length; null when it has none. */
+    private fun distinctiveName(windowKey: String): String? {
+        val parts = windowKey.split('/')
+        if (parts.size < 4) return null
+        return when (parts[1]) {
+            ANTIGRAVITY -> "Antigravity"
+            // Older helpers called the all-models week just "weekly".
+            "claude" -> parts[2].takeUnless { it in setOf("weekly", "session", "five_hour", "seven_day", "default") }
+            else -> null
+        }
     }
 
     /**
@@ -468,6 +498,7 @@ object BridgeInbox {
         val product = when (collector) {
             "codex", "codex-rollout" -> "Codex"
             "claude" -> "Claude"
+            ANTIGRAVITY -> "Antigravity"
             else -> provider.displayLabel
         }
         val span = when (kindFor(minutes)) {
@@ -476,13 +507,14 @@ object BridgeInbox {
             WindowKind.MONTHLY -> "monthly"
             else -> minutes?.let { if (it % 60 == 0) "${it / 60}-hour" else "$it-minute" } ?: "limit"
         }
-        val bucket = limitId.takeUnless { it == "default" || it == "codex" }?.let { " ($it)" }.orEmpty()
+        val bucket = limitId.takeUnless { it == "default" || it == "codex" || collector == ANTIGRAVITY }?.let { " ($it)" }.orEmpty()
         return "$product $span$bucket"
     }
 
     private fun collectorName(id: String): String = when (id) {
         "codex", "codex-rollout" -> "Codex"
         "claude" -> "Claude"
+        ANTIGRAVITY -> "Antigravity"
         else -> id
     }
 

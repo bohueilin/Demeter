@@ -14,11 +14,12 @@ Contract: [`docs/bridge-protocol.md`](../../docs/bridge-protocol.md). Design:
 |---|---|---|
 | `codex` | `codex app-server`, JSON-RPC `account/rateLimits/read` (sandbox read-only, no approvals) | documented |
 | `codex-rollout` | Only if that read fails: the last rate-limit line in Codex's newest session log (`~/.codex/sessions/**/rollout-*.jsonl`) | first-party, undocumented |
+| `antigravity` | Only with `--enable-antigravity`, at most hourly: `agy --print /usage --output-format json` (uses no tokens) | documented |
 | `claude` | Only with `--enable-claude`, at most hourly: `claude -p /usage --output-format stream-json` with hooks off and no session saved | documented, experimental |
 
 For each window it sends percent used (0–100), the reset time, the window length, when the
-value was read, and the plan name. If Claude Code returns no usage report, which is the case
-for this Mac's current login, the snapshot says so ("Claude Code returned no usage report
+value was read, and the plan name. If Claude Code returns no usage report (it needs
+a claude.ai subscription login), the snapshot says so ("Claude Code returned no usage report
 for this login.") and does not guess a number.
 
 ## What it never does
@@ -62,7 +63,8 @@ Options:
 | `--name "Studio Mac"` | Name shown on the phone (default: this Mac's name) |
 | `--device SERIAL` | Which phone to use (`adb devices`). Once set, snapshots go only to that phone; while it is unplugged nothing is sent, even if another phone is connected |
 | `--carrier folder --folder PATH` | Write into a folder (for example one a sync app mirrors to the phone) instead of using adb |
-| `--enable-claude` | Also read Claude Code's usage report, at most hourly |
+| `--enable-claude` | Also read Claude Code's usage report, at most hourly. Needs a claude.ai subscription login |
+| `--enable-antigravity` | Also read the Gemini models' limits from the Antigravity CLI (`agy`), at most hourly. This is Antigravity's quota, not the Gemini app's. Sign in with `agy` first; if it is ever signed out the bridge stops asking until you run setup again. Needs Demeter 2.1.0 on the phone |
 | `--no-launchagent` | Don't schedule runs; you run `run` yourself |
 | `--rekey` | Replace the signing key (the phone must pair again) |
 
@@ -74,7 +76,9 @@ from reading scripts under `~/Documents`. After you update the repo, run `setup`
 
 With adb, the files land in `/sdcard/Documents/DemeterBridge/` as
 `demeter-bridge-pairing.json` and `demeter-bridge.json`. Each is written to a `.tmp` name first
-and then renamed. When no phone is reachable, the run is logged and exits 0. Nothing is
+and then renamed. With `--device`, the same phone is also reached over Wi-Fi when its *Wireless debugging* is on
+(Developer options) and it shares a network with the Mac; the bridge checks the serial number
+before sending. Android turns Wireless debugging off after a restart. When no phone is reachable, the run is logged and exits 0. Nothing is
 queued, because the next run sends a fresh snapshot anyway. When picking a phone on its own,
 the bridge skips emulators.
 

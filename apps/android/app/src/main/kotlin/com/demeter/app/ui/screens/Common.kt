@@ -252,6 +252,8 @@ fun UsageRing(
 fun headlineWindow(windows: List<UsageWindow>): UsageWindow? =
     windows.minWithOrNull(
         compareBy<UsageWindow> { headlineRank(it.kind) }
+            // Antigravity is a side quota of a Gemini account; the app's own limit leads.
+            .thenBy { if (it.label.startsWith("Antigravity")) 1 else 0 }
             // Within a kind, the aggregate ("All models") outranks a model-specific limit.
             .thenBy { if (it.label.contains("all", ignoreCase = true)) 0 else 1 }
             .thenBy { it.label },

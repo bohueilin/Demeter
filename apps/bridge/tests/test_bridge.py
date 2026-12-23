@@ -302,6 +302,23 @@ class ClaudeTests(TempCase):
                           for w in windows},
                          {("ANTHROPIC", "claude", "claude-usage-report", "documented")})
 
+    def test_current_report_names_scoped_limits_and_keeps_their_length(self):
+        # Read live on the owner's Mac, 2026-12-23 (Claude Code 2.1.354).
+        limits = [{"kind": "weekly_all", "group": "weekly", "percent": 66,
+                   "resets_at": "2026-12-29T18:00:00+00:00", "scope": None},
+                  {"kind": "weekly_scoped", "group": "weekly", "percent": 100,
+                   "resets_at": "2026-12-29T18:00:00+00:00",
+                   "scope": {"model": {"display_name": "Fable"}, "surface": None}},
+                  {"kind": "brand_new", "group": "session", "percent": 5, "resets_at": None,
+                   "scope": None}]
+        line = json.dumps({"type": "assistant", "usage_report": {"rate_limits": {"limits": limits}}})
+        self.assertEqual(
+            [(w["limit_id"], w["window_minutes"], w["used_percent"], w["resets_at"])
+             for w in bridge.claude_windows_from_stream(line, 7)],
+            [("all models", 10080, 66.0, utc("2026-12-29T18:00:00")),
+             ("fable", 10080, 100.0, utc("2026-12-29T18:00:00")),
+             ("brand_new", 300, 5.0, None)])
+
     def test_malformed_rate_limits_are_skipped_not_fatal(self):
         for line in ('{"usage_report":{"rate_limits":null}}',
                      '{"usage_report":{"rate_limits":[1,2]}}',
@@ -321,7 +338,7 @@ class ClaudeTests(TempCase):
             self.assertEqual(json.loads(f.readline()),
                              ["-p", "/usage", "--output-format", "stream-json", "--verbose",
                               "--settings", '{"disableAllHooks":true}',
-                              "--no-session-persistence"])
+                              "--no-session-persistence", "--strict-mcp-config"])
 
     def test_runs_at_most_hourly_and_resends_the_original_reading(self):
         claude_log = self.path("claude.jsonl")
@@ -335,6 +352,64 @@ class ClaudeTests(TempCase):
         bridge.collect_claude(config, state, self.tmp, 1000 + 3600)
         with open(claude_log) as f:
             self.assertEqual(len(f.readlines()), 2)
+
+
+class AntigravityTests(TempCase):
+    NOW = utc("2026-12-23T16:51:47")
+
+    def report(self, weekly_left, weekly_reset):
+        def bucket(id, window, left, reset):
+            return {"id": id, "window": window, "remaining_fraction": left, "reset_time": reset}
+        return {"status": "SUCCESS", "command": {"name": "usage", "data": {"groups": [
+            {"name": "Gemini Models", "buckets": [
+                bucket("gemini-weekly", "weekly", weekly_left, weekly_reset),
+                bucket("gemini-5h", "5h", 1, "2026-12-23T21:51:47Z")]},
+            {"name": "Claude and GPT models", "buckets": [
+                {"id": "3p-weekly", "window": "weekly", "remaining_fraction": 1}]}]}}}
+
+    def fake(self, body):
+        path = self.path("agy")
+        with open(path, "w") as f:
+            f.write(f"#!/bin/sh\necho run >> '{self.path('runs')}'\n{body}\n")
+        os.chmod(path, 0o755)
+        return {"antigravity_path": path}
+
+    def runs(self):
+        with open(self.path("runs")) as f:
+            return len(f.readlines())
+
+    def test_an_unused_window_has_no_reset_because_it_slides(self):
+        windows = bridge.antigravity_windows(self.report(1, "2026-12-30T16:51:47Z"), self.NOW)
+        self.assertEqual([(w["limit_id"], w["window_minutes"], w["used_percent"], w["resets_at"])
+                          for w in windows], [("gemini", 10080, 0.0, None), ("gemini", 300, 0.0, None)])
+        self.assertEqual({w["provider"] for w in windows}, {"GOOGLE"})
+
+    def test_a_started_window_keeps_its_reset(self):
+        windows = bridge.antigravity_windows(self.report(0.9378, "2026-12-27T10:00:00Z"), self.NOW)
+        self.assertEqual((windows[0]["used_percent"], windows[0]["resets_at"]),
+                         (6.22, utc("2026-12-27T10:00:00")))
+
+    def test_malformed_reports_give_no_windows(self):
+        for report in (None, [], {"data": None}, {"data": {"groups": [None, {"buckets": 3}]}},
+                       {"data": {"groups": [{"buckets": [None, {"id": 4}]}]}}):
+            self.assertEqual(bridge.antigravity_windows(report, 1), [], report)
+
+    def test_signed_out_is_asked_once_not_every_hour(self):
+        config, state = self.fake("echo 'Authentication required. Please visit the URL'"), {}
+        for hour in range(3):
+            windows, status = bridge.collect_antigravity(config, state, self.tmp, 1000 + hour * 7200)
+            self.assertEqual(windows, [])
+            self.assertIn("signed out", status[0]["detail"])
+        self.assertEqual(self.runs(), 1)
+
+    def test_runs_at_most_hourly(self):
+        out = self.path("out.json")
+        with open(out, "w") as f:
+            json.dump(self.report(0.5, "2026-12-27T10:00:00Z"), f)
+        config, state = self.fake(f"/bin/cat '{out}'"), {}
+        for now, runs in ((1000, 1), (4599, 1), (4600, 2)):
+            windows, status = bridge.collect_antigravity(config, state, self.tmp, now)
+            self.assertEqual((len(windows), status[0]["status"], self.runs()), (2, "ok", runs))
 
 
 class CryptoTests(TempCase):
@@ -433,6 +508,33 @@ class CarrierTests(TempCase):
         self.assertIn("not allowed USB debugging",
                       pick([("MYPIXEL", "unauthorized"), ("OTHER", "device")], "MYPIXEL")[1])
 
+    WIFI = "adb-MYPIXEL-Ab12Cd._adb-tls-connect._tcp"
+
+    def test_the_configured_phone_is_recognised_over_wifi(self):
+        pick = bridge.pick_device
+        self.assertEqual(pick([(self.WIFI, "device")], "MYPIXEL"), (self.WIFI, None))
+        self.assertEqual(pick([(self.WIFI, "device"), ("MYPIXEL", "device")], "MYPIXEL"),
+                         ("MYPIXEL", None))
+        self.assertIsNone(pick([("adb-MYPIXEL2-x._adb-tls-connect._tcp", "device")], "MYPIXEL")[0])
+
+    def test_wifi_delivery_checks_the_device_is_really_that_phone(self):
+        self.env(FAKE_ADB_DEVICES=self.WIFI + ":device", FAKE_ADB_SERIALNO="MYPIXEL")
+        config, files = {"adb_path": FAKE_ADB, "device": "MYPIXEL"}, [("x.json", self.file)]
+        result = bridge.deliver_adb(config, files)
+        self.assertEqual((result["status"], result["detail"]),
+                         ("delivered", "Delivered to phone MYPIXEL over Wi-Fi."))
+        self.env(FAKE_ADB_SERIALNO="IMPOSTOR")
+        self.assertEqual(bridge.deliver_adb(config, files)["status"], "skipped")
+
+    def test_a_phone_only_announced_on_the_network_is_connected(self):
+        self.env(FAKE_ADB_MDNS="adb-OTHER-x\t_adb-tls-connect._tcp\t10.0.0.8:4000\n"
+                               "adb-MYPIXEL-Ab12Cd\t_adb-tls-connect._tcp\t10.0.0.9:41234",
+                 FAKE_ADB_SERIALNO="MYPIXEL")
+        result = bridge.deliver_adb({"adb_path": FAKE_ADB, "device": "MYPIXEL"},
+                                    [("x.json", self.file)])
+        self.assertEqual((result["status"], result["target"]), ("delivered", "10.0.0.9:41234"))
+        self.assertIn(["connect", "10.0.0.9:41234"], self.adb_calls())
+
     def test_offline_phone_is_not_reported_as_absent(self):
         pick = bridge.pick_device
         self.assertEqual(pick([("MYPIXEL", "offline")], "MYPIXEL"),
@@ -445,7 +547,7 @@ class CarrierTests(TempCase):
         result = bridge.deliver_adb({"adb_path": FAKE_ADB, "device": "MYPIXEL"},
                                     [("demeter-bridge.json", self.file)])
         self.assertEqual(result["status"], "skipped")
-        self.assertEqual(self.adb_calls(), [["devices"]])
+        self.assertEqual(self.adb_calls(), [["devices"], ["mdns", "services"]])
 
     def test_push_to_tmp_then_rename(self):
         self.env(FAKE_ADB_DEVICES="4B11:device,emulator-5554:device")

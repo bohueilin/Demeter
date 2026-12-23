@@ -103,14 +103,14 @@ The signature is ASN.1 DER (X9.62), at most 72 bytes (shorter when r or s has a 
 | `issued_at` | int, epoch seconds | The phone rejects envelopes more than 24 h in the future. |
 | `windows[]` | array | May be empty (every collector failed). |
 | `provider` | string | A Demeter `Provider` enum name: `OPENAI`, `ANTHROPIC`, `GOOGLE`, `PERPLEXITY`, `MUSE`. |
-| `collector` | string | `codex`, `codex-rollout`, `claude`. |
+| `collector` | string | `codex`, `codex-rollout`, `claude`, `antigravity` (Gemini models in Google's Antigravity CLI — a separate quota from the Gemini app). |
 | `limit_id` | string | The vendor's bucket id (`codex`, `codex_other`, …); `"default"` when the vendor has none. |
 | `window_minutes` | int or null | Window length. Classify by this, never by slot position. |
 | `used_percent` | number or null | Percent **used**, 0–100. Vendors can report > 100; the bridge clamps to 0–100. Null when unknown. |
 | `resets_at` | int or null | Epoch **seconds** of the next reset. Null when the vendor gave none. |
 | `observed_at` | int, epoch seconds | When the vendor value was read. Becomes the evidence's observation time on the phone. |
 | `plan` | string or null | Vendor plan label, informational only. |
-| `feed` | string | `codex-app-server`, `codex-rollout`, `claude-usage-report`. |
+| `feed` | string | `codex-app-server`, `codex-rollout`, `claude-usage-report`, `antigravity-usage`. |
 | `feed_basis` | string | `documented` or `observed` (first-party but undocumented). |
 | `collectors[]` | array | Health of every enabled collector: `status` ∈ `ok`, `unavailable`, `error`; `detail` is one plain-language sentence or null. |
 
@@ -125,7 +125,8 @@ window.
 |---|---|---|
 | Codex app-server | `usedPercent` integer, `windowDurationMins`, `resetsAt` epoch s | as-is |
 | Codex rollout | `used_percent` float (may exceed 100), `window_minutes`, `resets_at` epoch s | clamp |
-| Claude usage report | `percent` used, ISO 8601 `resets_at` | ISO → epoch s |
+| Claude usage report | `percent` used, ISO 8601 `resets_at`; `scope.model.display_name` names a scoped limit | ISO → epoch s; length from `kind`, else `group` |
+| Antigravity `/usage` | `remaining_fraction` 0–1, ISO 8601 `reset_time` | used = 100 × (1 − fraction); an unused window's reset is always "one window from now", so it is sent as null |
 
 ## Phone acceptance rules (in order)
 

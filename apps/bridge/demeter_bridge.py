@@ -38,6 +38,8 @@ LOG_LIMIT_BYTES = 1024 * 1024
 CODEX_TIMEOUT_S = 20
 CLAUDE_TIMEOUT_S = 60
 CLAUDE_MIN_INTERVAL_S = 3600  # the design allows the Claude collector at most hourly
+ANTIGRAVITY_TIMEOUT_S = 45
+ANTIGRAVITY_MIN_INTERVAL_S = 3600
 ADB_TIMEOUT_S = 60
 
 USER_HOME = os.path.expanduser("~")
@@ -49,8 +51,17 @@ SDK_ADB = os.path.join(USER_HOME, "Library", "Android", "sdk", "platform-tools",
 TOOL_DIRS = [os.path.join(USER_HOME, ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin"]
 
 CLAUDE_ARGS = ["-p", "/usage", "--output-format", "stream-json", "--verbose",
-               "--settings", '{"disableAllHooks":true}', "--no-session-persistence"]
-CLAUDE_KIND_MINUTES = {"session": 300, "five_hour": 300, "weekly": 10080, "seven_day": 10080}
+               "--settings", '{"disableAllHooks":true}', "--no-session-persistence",
+               "--strict-mcp-config"]  # no MCP config given: starts none of the user's servers
+# The report names a limit by `kind` and, in newer versions, its length by `group`.
+CLAUDE_MINUTES = {"session": 300, "five_hour": 300, "weekly": 10080, "seven_day": 10080,
+                  "weekly_all": 10080, "weekly_scoped": 10080}
+ANTIGRAVITY_ARGS = ["--print", "/usage", "--output-format", "json", "--print-timeout", "40s"]
+ANTIGRAVITY_MINUTES = {"5h": 300, "weekly": 10080}
+# An unused window's reset slides: it is always "one full window from now".
+SLIDING_RESET_TOLERANCE_S = 300
+ANTIGRAVITY_SIGNED_OUT = ("Antigravity is signed out. Run agy in Terminal to sign in, then run "
+                          "this bridge's setup again.")
 NO_CLAUDE_REPORT = "Claude Code returned no usage report for this login."
 
 
@@ -343,6 +354,44 @@ def _find_key(obj, key):
     return None
 
 
+def claude_limit_id(kind, scope):
+    """A stable name for one limit: the model or surface it is scoped to, else its kind."""
+    if isinstance(scope, dict):
+        for part in (scope.get("model"), scope.get("surface")):
+            name = part.get("display_name") if isinstance(part, dict) else part
+            if isinstance(name, str) and name.strip():
+                # Part of the window key, whose fields are separated by "/".
+                return name.strip().lower().replace("/", "-")
+    if isinstance(scope, str) and scope:
+        return scope
+    return "all models" if kind == "weekly_all" else kind
+
+
+def antigravity_windows(report, observed_at):
+    """`agy -p /usage` -> the Gemini models' windows. This is Antigravity's own quota, not the
+    Gemini app's. The Claude-and-GPT group is left out: it is not a Gemini limit."""
+    data = _find_key(report, "data")
+    groups = data.get("groups") if isinstance(data, dict) else None
+    windows = []
+    for group in groups if isinstance(groups, list) else []:
+        buckets = group.get("buckets") if isinstance(group, dict) else None
+        for bucket in buckets if isinstance(buckets, list) else []:
+            if not isinstance(bucket, dict) or not str(bucket.get("id", "")).startswith("gemini"):
+                continue
+            left = bucket.get("remaining_fraction")
+            used = round(100 * (1 - left), 2) if _is_number(left) else None
+            minutes = ANTIGRAVITY_MINUTES.get(bucket.get("window"))
+            resets = epoch_seconds(bucket.get("reset_time"))
+            # Until first use there is no window to reset: "now + 7 days" moves with every read
+            # and would be a countdown that never counts down.
+            if used == 0 and resets and minutes and \
+                    abs(resets - (observed_at + minutes * 60)) <= SLIDING_RESET_TOLERANCE_S:
+                resets = None
+            windows.append(make_window("GOOGLE", "antigravity", "gemini", minutes, used, resets,
+                                       observed_at, None, "antigravity-usage", "documented"))
+    return [w for w in windows if w]
+
+
 def claude_windows_from_stream(text, observed_at):
     for line in text.splitlines():
         try:
@@ -359,10 +408,11 @@ def claude_windows_from_stream(text, observed_at):
             if not isinstance(limit, dict) or not isinstance(limit.get("kind"), str):
                 continue
             kind = limit["kind"]
-            scope = limit.get("scope")
-            limit_id = scope if isinstance(scope, str) and scope else kind
+            minutes = CLAUDE_MINUTES.get(kind)
+            if minutes is None and isinstance(limit.get("group"), str):
+                minutes = CLAUDE_MINUTES.get(limit["group"])
             windows.append(make_window(
-                "ANTHROPIC", "claude", limit_id, CLAUDE_KIND_MINUTES.get(kind),
+                "ANTHROPIC", "claude", claude_limit_id(kind, limit.get("scope")), minutes,
                 limit.get("percent"), limit.get("resets_at"), observed_at, None,
                 "claude-usage-report", "documented"))
         return [w for w in windows if w]
@@ -564,10 +614,59 @@ def collect_claude(config, state, cwd, now):
     return windows, [status]
 
 
+def run_antigravity(config, cwd):
+    """(windows, health, signed_out)"""
+    def failed(status, detail, signed_out=False):
+        return [], health("antigravity", status, detail), signed_out
+    agy = find_tool("agy", config.get("antigravity_path"))
+    if agy is None:
+        return failed("unavailable", "The Antigravity CLI is not installed on this Mac.")
+    try:
+        # An empty PATH keeps a signed-out CLI from finding `open` and raising a browser tab.
+        result = subprocess.run([agy] + ANTIGRAVITY_ARGS, stdin=subprocess.DEVNULL,
+                                capture_output=True, timeout=ANTIGRAVITY_TIMEOUT_S, cwd=cwd,
+                                env=dict(os.environ, PATH="/var/empty"))
+    except subprocess.TimeoutExpired:
+        return failed("error", f"Antigravity did not finish within {ANTIGRAVITY_TIMEOUT_S} seconds.")
+    except OSError as e:
+        return failed("error", f"Antigravity could not start: {e.strerror}.")
+    text = result.stdout.decode("utf-8", "replace")
+    everything = (text + result.stderr.decode("utf-8", "replace")).lower()
+    if "authentication required" in everything or "authentication failed" in everything:
+        return failed("unavailable", ANTIGRAVITY_SIGNED_OUT, True)
+    try:
+        report = json.loads(text)
+    except ValueError:
+        report = None
+    windows = antigravity_windows(report, int(time.time()))
+    if windows:
+        return windows, health("antigravity", "ok"), False
+    return failed("unavailable", "Antigravity returned no Gemini usage report.")
+
+
+def collect_antigravity(config, state, cwd, now):
+    """At most hourly. Once signed out it is not asked again until setup is re-run, so a
+    background job never keeps starting Google sign-ins."""
+    if state.get("antigravity_signed_out"):
+        return [], [health("antigravity", "unavailable", ANTIGRAVITY_SIGNED_OUT)]
+    cache = state.get("antigravity_cache")
+    if isinstance(cache, dict) and now - cache.get("at", 0) < ANTIGRAVITY_MIN_INTERVAL_S:
+        return cache["windows"], [cache["health"]]
+    windows, status, signed_out = run_antigravity(config, cwd)
+    if signed_out:
+        state["antigravity_signed_out"] = True
+    state["antigravity_cache"] = {"at": now, "windows": windows, "health": status}
+    return windows, [status]
+
+
 def collect_all(config, state, paths, sessions_dir=None):
     windows, collectors = collect_codex(config, sessions_dir or default_sessions_dir())
     if config.get("enable_claude"):
         more, status = collect_claude(config, state, paths.state_dir, int(time.time()))
+        windows += more
+        collectors += status
+    if config.get("enable_antigravity"):
+        more, status = collect_antigravity(config, state, paths.state_dir, int(time.time()))
         windows += more
         collectors += status
     unique, seen = [], set()
@@ -588,10 +687,44 @@ def adb_devices(adb):
     result = subprocess.run([adb, "devices"], capture_output=True, text=True, timeout=15)
     devices = []
     for line in result.stdout.splitlines()[1:]:
-        parts = line.split()
-        if len(parts) >= 2:
-            devices.append((parts[0], parts[1]))
+        # Tab-separated: a Wi-Fi name can contain a space ("adb-X-y (2)._adb-tls-connect._tcp").
+        serial, tab, state = line.partition("\t")
+        if tab:
+            devices.append((serial, state.strip()))
     return devices
+
+
+def is_phone(listed, configured):
+    """True when adb's listed name is this phone: its USB serial, or the name Android's wireless
+    debugging announces, adb-<serial>-<random>._adb-tls-connect._tcp."""
+    return listed == configured or (listed.startswith(f"adb-{configured}-")
+                                    and "._adb-tls-connect." in listed)
+
+
+def connect_wifi(adb, configured):
+    """Connects to the configured phone if it announces wireless debugging on this network. adb
+    usually does this by itself; it does not after its server has just started."""
+    try:
+        found = subprocess.run([adb, "mdns", "services"], capture_output=True, text=True, timeout=15)
+        for line in found.stdout.splitlines():
+            parts = line.split()
+            if len(parts) >= 3 and "_adb-tls-connect." in parts[-2] and \
+                    parts[0].startswith(f"adb-{configured}-"):
+                subprocess.run([adb, "connect", parts[-1]], capture_output=True, text=True,
+                               timeout=15)
+                return parts[-1]
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def reports_serial(adb, address, configured):
+    try:
+        result = subprocess.run([adb, "-s", address, "shell", "getprop", "ro.serialno"],
+                                capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.stdout.strip() == configured
 
 
 def pick_device(devices, configured):
@@ -600,11 +733,14 @@ def pick_device(devices, configured):
     --device is never swapped for another: usage data goes only where the user said."""
     ready = [serial for serial, state in devices if state == "device"]
     if configured:
-        if configured in ready:
-            return configured, None
-        if (configured, "unauthorized") in devices:
+        # USB first; the same phone over Wi-Fi is listed under a name built from its serial.
+        for serial in sorted(ready, key=lambda s: s != configured):
+            if is_phone(serial, configured):
+                return serial, None
+        states = {state for serial, state in devices if is_phone(serial, configured)}
+        if "unauthorized" in states:
             return None, f"Phone {configured} has not allowed USB debugging from this Mac."
-        if (configured, "offline") in devices:
+        if "offline" in states:
             return None, f"Phone {configured} is connected but adb reports it offline."
         return None, f"Phone {configured} is not connected over adb."
     phones = [serial for serial in ready if not serial.startswith("emulator-")]
@@ -637,9 +773,18 @@ def deliver_adb(config, files):
         devices = adb_devices(adb)
     except (OSError, subprocess.SubprocessError) as e:
         return delivery("skipped", f"adb could not list devices: {e}")
-    serial, why = pick_device(devices, config.get("device"))
+    wanted = config.get("device")
+    serial, why = pick_device(devices, wanted)
+    if serial is None and wanted:
+        address = connect_wifi(adb, wanted)
+        # A network name is only a claim; ask the device itself before sending it anything.
+        if address and reports_serial(adb, address, wanted):
+            serial = address
+    elif wanted and serial != wanted and not reports_serial(adb, serial, wanted):
+        return delivery("skipped", f"A device on this network is named like phone {wanted} but is not it.")
     if serial is None:
         return delivery("skipped", why)
+    over = " over Wi-Fi" if wanted and serial != wanted else ""
     try:
         _adb([adb, "-s", serial, "shell", "mkdir", "-p", PHONE_DIR])
         for name, local in files:
@@ -648,7 +793,7 @@ def deliver_adb(config, files):
                   f"{PHONE_DIR}/{name}"])
     except BridgeError as e:
         return delivery("failed", str(e), serial)
-    return delivery("delivered", f"Delivered to phone {serial}.", serial)
+    return delivery("delivered", f"Delivered to phone {wanted or serial}{over}.", serial)
 
 
 def deliver_folder(folder, files):
@@ -807,6 +952,8 @@ def cmd_setup(args, paths):
         # Resolved now, from the interactive PATH, because launchd's PATH is bare.
         "codex_path": find_tool("codex"),
         "claude_path": find_tool("claude") if args.enable_claude else None,
+        "enable_antigravity": args.enable_antigravity,
+        "antigravity_path": find_tool("agy") if args.enable_antigravity else None,
         "adb_path": find_tool("adb", preferred=[SDK_ADB]) if args.carrier == "adb" else None,
     }
     with state_lock(paths):
@@ -820,9 +967,12 @@ def cmd_setup(args, paths):
         state.setdefault("bridge_id", str(uuid.uuid4()))
         state.setdefault("seq", 0)
         state.setdefault("created_at", int(time.time()))
+        for stale in ("claude_cache", "antigravity_cache", "antigravity_signed_out"):
+            state.pop(stale, None)  # setup is how a new sign-in or parser takes effect
         write_json(paths.config, config)
         write_json(paths.state, state)
-    log(paths, f"setup: carrier {config['carrier']}, claude {'on' if config['enable_claude'] else 'off'}")
+    log(paths, f"setup: carrier {config['carrier']}, claude {'on' if config['enable_claude'] else 'off'}, "
+               f"antigravity {'on' if config['enable_antigravity'] else 'off'}")
     pairing, result = deliver_pairing(paths, config)
     # Last: the agent runs at load, and that run must not race setup's own state writes.
     if not args.no_launchagent:
@@ -992,6 +1142,8 @@ def build_parser():
     setup.add_argument("--folder", help="destination folder for --carrier folder")
     setup.add_argument("--enable-claude", action="store_true",
                        help="also read Claude Code's usage report (at most hourly)")
+    setup.add_argument("--enable-antigravity", action="store_true",
+                       help="also read Gemini limits from the Antigravity CLI (at most hourly)")
     setup.add_argument("--no-launchagent", action="store_true",
                        help="do not schedule runs; run it yourself")
     setup.add_argument("--rekey", action="store_true",
