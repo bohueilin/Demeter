@@ -95,8 +95,8 @@ class UsageWidgetTest {
         // The owner's Gemini card: the app's weekly limit expired in August, Antigravity's is live.
         val expired = window("g", resetAt = now.minus(Duration.ofDays(70))).copy(id = "app", label = "Weekly limit")
         val live = window("g", resetAt = null).copy(id = "anti", label = "Antigravity weekly")
-        assertEquals("anti", UsageWidget.leadWindow(listOf(expired, live), now, la)?.id)
-        assertEquals("app", UsageWidget.leadWindow(listOf(expired), now, la)?.id)
+        assertEquals("anti", com.demeter.app.ui.screens.leadWindow(listOf(expired, live), now, la)?.id)
+        assertEquals("app", com.demeter.app.ui.screens.leadWindow(listOf(expired), now, la)?.id)
         assertEquals("Reset is set when you first use it", UsageWidget.describe(account("g"), live, now, la).reset)
     }
 
@@ -111,14 +111,17 @@ class UsageWidgetTest {
     }
 
     @Test
-    fun cardsAreOrderedByTheSoonestUpcomingReset() {
+    fun cardsAreOrderedByWhatToUseNext() {
         val windows = mapOf(
             "expired" to listOf(window("expired", resetAt = now.minus(Duration.ofDays(1)))),
             "later" to listOf(window("later", resetAt = now.plus(Duration.ofDays(6)))),
             "soon" to listOf(window("soon", resetAt = now.plus(Duration.ofDays(3)))),
+            // Same reset as "soon" with more left: more to lose.
+            "most" to listOf(window("most", CapacityState.Known(90), resetAt = now.plus(Duration.ofDays(3)))),
+            "usedUp" to listOf(window("usedUp", CapacityState.Exhausted, resetAt = now.plus(Duration.ofDays(1)))),
         )
-        val order = com.demeter.app.ui.screens.bySoonestReset(listOf("expired", "later", "soon").map(::account), windows, now, la)
-        assertEquals(listOf("soon", "later", "expired"), order.map { it.id })
+        val order = com.demeter.app.ui.screens.byUrgency(listOf("empty", "expired", "usedUp", "later", "soon", "most").map(::account), windows, now, la)
+        assertEquals(listOf("most", "soon", "later", "usedUp", "expired", "empty"), order.map { it.id })
     }
 
     @Test
@@ -148,7 +151,7 @@ class UsageWidgetTest {
         assertEquals(
             // At risk first, then live figures, then accounts Demeter can't vouch for right now.
             listOf("urgent", "soon", "healthy", "usedUp", "passed", "nothing"),
-            UsageWidget.byNeed(accounts, windows, now).map { it.id },
+            com.demeter.app.ui.screens.byUrgency(accounts, windows, now, la).map { it.id },
         )
     }
 

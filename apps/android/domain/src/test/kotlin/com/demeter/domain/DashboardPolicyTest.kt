@@ -88,6 +88,28 @@ class DashboardPolicyTest {
     }
 
     @Test
+    fun `urgency weighs what is left against how soon it resets`() {
+        fun score(left: Int, resetIn: Duration) =
+            DashboardPolicy.capacityAtRisk(window(capacity = CapacityState.Known(left), resetIn = resetIn, duration = Duration.ofDays(7)), now)
+        // More left wins at the same reset; a sooner reset wins at the same amount.
+        assertTrue(score(68, Duration.ofDays(3)) > score(34, Duration.ofDays(3)))
+        assertTrue(score(50, Duration.ofDays(1)) > score(50, Duration.ofDays(3)))
+        // Smooth: no jump at a day or an hour boundary, and the trade-off goes both ways.
+        assertEquals(score(60, Duration.ofHours(73)), score(60, Duration.ofHours(71)), 0.5)
+        assertTrue(score(90, Duration.ofDays(4)) > score(15, Duration.ofHours(12)))
+        assertTrue(score(40, Duration.ofHours(12)) > score(90, Duration.ofDays(4)))
+    }
+
+    @Test
+    fun `the daily pace finishes the window by its reset`() {
+        fun pace(left: Int, resetIn: Duration) = DashboardPolicy.percentPerDay(window(capacity = CapacityState.Known(left), resetIn = resetIn), now)
+        assertEquals(20, pace(60, Duration.ofDays(3)))
+        assertEquals(1, pace(2, Duration.ofDays(6)))
+        assertNull(pace(60, Duration.ofHours(20)))
+        assertNull(pace(0, Duration.ofDays(3)))
+    }
+
+    @Test
     fun `suggested next is null when nothing stands out`() {
         val quiet = window(capacity = CapacityState.Known(10), resetIn = Duration.ofDays(6))
         assertNull(DashboardPolicy.suggestedNext(listOf(quiet), now))
@@ -109,7 +131,7 @@ class DashboardPolicyTest {
     }
 
     @Test
-    fun `stale evidence is never suggested ahead of a current reading`() {
+    fun `an old reading counts for half`() {
         val stale = window(id = "stale", capacity = CapacityState.Known(90), resetIn = Duration.ofHours(3), observedAgo = Duration.ofHours(10))
         val current = window(id = "current", capacity = CapacityState.Known(60), resetIn = Duration.ofHours(3))
         assertEquals(EvidenceAxis.STALE, DashboardPolicy.windowStatus(stale, now).evidence)

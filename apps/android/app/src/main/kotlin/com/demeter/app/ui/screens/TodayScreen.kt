@@ -12,6 +12,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,6 +65,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -112,6 +114,12 @@ fun TodayScreen(
     // its current cycle (marked projected), never left showing last week's numbers.
     val windows = remember(states, now) { states.map { it.at(now) } }
 
+    val windowsByAccount = windows.groupBy { it.accountId }
+    // Among what each card leads with, so the banner and the first card always agree.
+    val suggestion = DashboardPolicy.suggestedNext(
+        accounts.mapNotNull { headlineWindow(upcoming(windowsByAccount[it.id].orEmpty(), now)) }, now,
+    )
+
     // Quick reminder picker target: an account plus its headline window.
     var quickReminders by remember { mutableStateOf<Pair<MonitoredAccount, UsageWindow>?>(null) }
 
@@ -141,7 +149,7 @@ fun TodayScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            summaryLine(accounts, windows, now),
+                            summaryLine(accounts, suggestion, now),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -159,11 +167,10 @@ fun TodayScreen(
         },
         floatingActionButton = {
             if (accounts.isNotEmpty()) {
-                ExtendedFloatingActionButton(
-                    onClick = onAddAccount,
-                    icon = { Icon(Icons.Filled.Add, contentDescription = null) },
-                    text = { Text("Add account") },
-                )
+                // Round, not extended: the wide button hid a card's reset line.
+                androidx.compose.material3.FloatingActionButton(onClick = onAddAccount) {
+                    Icon(Icons.Filled.Add, contentDescription = "Add account")
+                }
             }
         },
     ) { padding ->
@@ -185,8 +192,7 @@ fun TodayScreen(
                 )
             }
         } else {
-            val windowsByAccount = windows.groupBy { it.accountId }
-            val suggestion = DashboardPolicy.suggestedNext(windows, now)
+            val ranked = byUrgency(accounts, windowsByAccount, now)
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(minSize = 320.dp),
                 modifier = Modifier
@@ -222,11 +228,13 @@ fun TodayScreen(
                         )
                     }
                 }
-                items(bySoonestReset(accounts, windowsByAccount, now), key = { it.id }) { account ->
+                items(ranked, key = { it.id }) { account ->
                     AccountCard(
                         account = account,
                         recorded = windowsByAccount[account.id].orEmpty(),
                         rules = rules,
+                        rank = (ranked.indexOf(account) + 1).takeIf { accounts.size > 1 },
+                        suggested = suggestion?.accountId == account.id,
                         hero = accounts.size == 1,
                         now = now,
                         onOpen = { onOpenAccount(account.id) },
@@ -393,14 +401,33 @@ private fun QuickReminderSheet(
     }
 }
 
-private fun summaryLine(accounts: List<MonitoredAccount>, windows: List<UsageWindow>, now: Instant): String {
+private fun summaryLine(accounts: List<MonitoredAccount>, suggestion: UsageWindow?, now: Instant): String {
     if (accounts.isEmpty()) return "No accounts yet"
-    val atRisk = windows.count { DashboardPolicy.capacityAtRisk(it, now) > 0 && DashboardPolicy.usageAxis(it, now).let { a -> a == com.demeter.domain.model.UsageAxis.URGENT || a == com.demeter.domain.model.UsageAxis.USE_SOON } }
-    return when {
-        atRisk == 0 -> "${accounts.size} account${if (accounts.size == 1) "" else "s"} · nothing urgent right now"
-        atRisk == 1 -> "1 window may reset with capacity remaining"
-        else -> "$atRisk windows may reset with capacity remaining"
+    val next = accounts.firstOrNull { it.id == suggestion?.accountId }
+    val resetAt = suggestion?.resetAt
+    if (next == null || resetAt == null) {
+        return "${accounts.size} account${if (accounts.size == 1) "" else "s"} · nothing urgent right now"
     }
+    return "Use ${next.nickname} next · resets ${TimeFormat.untilReset(resetAt, suggestion.resetTimeShown, now)}"
+}
+
+/** An account's place in the order to use things up: red for the one suggested next. */
+@Composable
+private fun RankBadge(rank: Int, suggested: Boolean, modifier: Modifier = Modifier) {
+    val background = if (suggested) SUGGESTED_RED else MaterialTheme.colorScheme.onSurfaceVariant
+    Text(
+        "$rank",
+        style = MaterialTheme.typography.labelSmall,
+        fontWeight = FontWeight.Bold,
+        color = if (suggested) Color.White else MaterialTheme.colorScheme.surface,
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        modifier = modifier
+            .clip(androidx.compose.foundation.shape.CircleShape)
+            .background(background)
+            .widthIn(min = 18.dp)
+            .padding(horizontal = 4.dp, vertical = 1.dp)
+            .semantics { contentDescription = "Priority $rank" },
+    )
 }
 
 /**
@@ -499,19 +526,26 @@ private fun SuggestedNextBanner(
                 Spacer(Modifier.width(4.dp))
                 Text("Suggested next", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = Color.White)
             }
-            Spacer(Modifier.height(4.dp))
-            val remaining = (suggestion.capacity as? com.demeter.domain.model.CapacityState.Known)?.remainingPercent
+            Spacer(Modifier.height(6.dp))
+            val remaining = (suggestion.capacity as? CapacityState.Known)?.remainingPercent
             Text(
-                buildString {
-                    append(account?.nickname ?: "Account")
-                    append(" · ")
-                    append(suggestion.label)
-                    if (remaining != null) append(" — $remaining% left")
-                    suggestion.resetAt?.let { append(", resets ${TimeFormat.untilReset(it, suggestion.resetTimeShown, now)}") }
-                    // A prescriptive claim always carries the age of the evidence behind it.
-                    append(" · updated ${TimeFormat.agoPhrase(suggestion.observedAt, now)}")
-                },
-                style = MaterialTheme.typography.bodyMedium,
+                "${account?.nickname ?: "Account"} · $remaining% left",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+            )
+            Text(
+                listOfNotNull(
+                    suggestion.resetAt?.let { "Resets ${TimeFormat.untilReset(it, suggestion.resetTimeShown, now)}" },
+                    paceNote(suggestion, now),
+                ).joinToString(" · "),
+                style = MaterialTheme.typography.bodyLarge,
+                color = Color.White,
+            )
+            Text(
+                // A prescriptive claim always carries the age of the evidence behind it.
+                "${suggestion.label} · updated ${TimeFormat.agoPhrase(suggestion.observedAt, now)}",
+                style = MaterialTheme.typography.bodySmall,
                 color = Color.White,
             )
         }
@@ -548,6 +582,8 @@ private fun AccountCard(
     account: MonitoredAccount,
     recorded: List<UsageWindow>,
     rules: List<ReminderRule>,
+    rank: Int?,
+    suggested: Boolean,
     hero: Boolean,
     now: Instant,
     onOpen: () -> Unit,
@@ -565,7 +601,11 @@ private fun AccountCard(
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // Provider logo so ChatGPT vs Claude accounts are recognizable at a glance.
-                ProviderBadge(account.provider)
+                // The number is this account's place in the order to use things up.
+                Box {
+                    ProviderBadge(account.provider)
+                    if (rank != null) RankBadge(rank, suggested, Modifier.align(Alignment.BottomEnd))
+                }
                 Spacer(Modifier.width(12.dp))
                 Text(
                     account.nickname,
@@ -609,14 +649,15 @@ private fun AccountCard(
             if (primary == null) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    if (recorded.isEmpty()) "No usage windows yet — tap to add one." else NEEDS_READING,
+                    needsReading(account.provider),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (recorded.isNotEmpty()) {
-                    TextButton(onClick = { openUsagePage(context, account.provider) }) {
-                        Text("Open ${account.provider.displayLabel} usage page")
-                    }
+                TextButton(onClick = { openUsagePage(context, account.provider) }) {
+                    Text(
+                        "Open ${account.provider.displayLabel}" +
+                            if (com.demeter.app.platform.ProviderLinks.hasUsagePage(account.provider)) " usage page" else "",
+                    )
                 }
             } else {
                 Spacer(Modifier.height(12.dp))
@@ -642,7 +683,10 @@ private fun AccountCard(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Text(
-                                TimeFormat.untilReset(it, primary.resetTimeShown, now).replaceFirstChar { c -> c.uppercase() },
+                                listOfNotNull(
+                                    TimeFormat.untilReset(it, primary.resetTimeShown, now).replaceFirstChar { c -> c.uppercase() },
+                                    paceNote(primary, now),
+                                ).joinToString(" · "),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

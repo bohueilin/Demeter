@@ -50,6 +50,7 @@ import com.demeter.app.R
 import com.demeter.app.platform.ProviderLinks
 import com.demeter.app.platform.TimeFormat
 import com.demeter.domain.model.EvidenceAxis
+import com.demeter.domain.model.DashboardPolicy
 import com.demeter.domain.model.MonitoredAccount
 import com.demeter.domain.model.Provider
 import com.demeter.domain.model.UsageAxis
@@ -274,21 +275,52 @@ fun upcoming(windows: List<UsageWindow>, now: Instant, zone: ZoneId = ZoneId.sys
 fun awaitingReading(windows: List<UsageWindow>, now: Instant, zone: ZoneId = ZoneId.systemDefault()): List<UsageWindow> =
     windows.filter { it.kind != WindowKind.CUSTOM && it.resetHasPassed(now, zone) }
 
-/** Accounts by their soonest upcoming reset; those with none known keep their order at the end. */
-fun bySoonestReset(
+/** The upcoming window an account leads with; an expired one only when it has nothing else. */
+fun leadWindow(windows: List<UsageWindow>, now: Instant, zone: ZoneId = ZoneId.systemDefault()): UsageWindow? =
+    headlineWindow(upcoming(windows, now, zone)) ?: headlineWindow(windows)
+
+/**
+ * Accounts by what to use next: most left against the soonest reset first (see
+ * DashboardPolicy.capacityAtRisk), then figures with nothing to lose yet, then used-up ones by
+ * how soon they return, then expired, then never read. Ties keep their order. Today and the
+ * widget both use this.
+ */
+fun byUrgency(
     accounts: List<MonitoredAccount>,
     windows: Map<String, List<UsageWindow>>,
     now: Instant,
     zone: ZoneId = ZoneId.systemDefault(),
-): List<MonitoredAccount> = accounts.sortedWith(
-    compareBy(nullsLast()) { a -> headlineWindow(upcoming(windows[a.id].orEmpty(), now, zone))?.resetAt },
-)
+): List<MonitoredAccount> {
+    val lead = accounts.associate { it.id to leadWindow(windows[it.id].orEmpty(), now, zone) }
+    fun score(a: MonitoredAccount) = lead[a.id]?.let { DashboardPolicy.capacityAtRisk(it, now, zone) } ?: 0.0
+    fun tier(a: MonitoredAccount): Int {
+        val w = lead[a.id] ?: return 4
+        return when (DashboardPolicy.usageAxis(w, now, zone)) {
+            UsageAxis.RESET_PASSED -> 3
+            UsageAxis.EXHAUSTED -> 2
+            else -> if (score(a) > 0) 0 else 1
+        }
+    }
+    return accounts.sortedWith(
+        compareBy<MonitoredAccount> { tier(it) }.thenByDescending { score(it) }.thenBy(nullsLast()) { lead[it.id]?.resetAt },
+    )
+}
 
 /** Stands in for the reset line when there is none. */
 fun noResetNote(window: UsageWindow): String =
     if (window.label.startsWith("Antigravity")) "Reset is set when you first use it" else "No reset time known"
 
-const val NEEDS_READING = "No upcoming reset known. Open the usage page and take a screenshot to update."
+/** "3d" of runway as an amount: "about 20% a day uses it all"; null under a day. */
+fun paceNote(window: UsageWindow, now: Instant): String? =
+    DashboardPolicy.percentPerDay(window, now)?.let { "about $it% a day uses it all" }
+
+/** What a card without a current reading asks for, naming the page when Demeter knows it. */
+fun needsReading(provider: Provider): String =
+    if (provider == Provider.MUSE) {
+        "No current reading. In Muse, open Settings, then Usage, and take a screenshot. Or tap to enter it."
+    } else {
+        "No current reading. Open the usage page and take a screenshot. Or tap to enter it."
+    }
 
 fun headlineRank(kind: WindowKind): Int = when (kind) {
     WindowKind.WEEKLY -> 0

@@ -13,13 +13,11 @@ import android.widget.RemoteViews
 import com.demeter.app.DemeterApp
 import com.demeter.app.MainActivity
 import com.demeter.app.R
-import com.demeter.app.ui.screens.headlineWindow
+import com.demeter.app.ui.screens.byUrgency
+import com.demeter.app.ui.screens.leadWindow
 import com.demeter.app.ui.screens.noResetNote
-import com.demeter.app.ui.screens.upcoming
 import com.demeter.domain.model.CapacityState
-import com.demeter.domain.model.DashboardPolicy
 import com.demeter.domain.model.MonitoredAccount
-import com.demeter.domain.model.UsageAxis
 import com.demeter.domain.model.UsageWindow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -86,7 +84,7 @@ object UsageWidget {
         val now = Instant.now()
         val zone = ZoneId.systemDefault()
         val windows = repo.windowStatesOnce().map { it.at(now) }.groupBy { it.accountId }
-        val accounts = byNeed(repo.accounts().first(), windows, now)
+        val accounts = byUrgency(repo.accounts().first(), windows, now)
         val headline = accounts.associate { it.id to leadWindow(windows[it.id].orEmpty(), now, ZoneId.systemDefault()) }
         val open = PendingIntent.getActivity(
             app,
@@ -178,10 +176,6 @@ object UsageWidget {
         }
     }
 
-    /** The upcoming window an account leads with; an expired one only when it has nothing else. */
-    internal fun leadWindow(windows: List<UsageWindow>, now: Instant, zone: ZoneId): UsageWindow? =
-        headlineWindow(upcoming(windows, now, zone)) ?: headlineWindow(windows)
-
     internal data class Heights(val landscapeDp: Int, val portraitDp: Int)
 
     /**
@@ -196,37 +190,6 @@ object UsageWidget {
 
     /** Sits on the title line beside "Demeter", so it is never the line a short widget cuts off. */
     internal fun moreLabel(hidden: Int) = "+$hidden more"
-
-    /**
-     * Capacity about to be lost first, then accounts with a live figure (healthy, then used up),
-     * then those Demeter can't vouch for right now (reset passed, new cycle, nothing recorded).
-     * The widget answers "what remains?", so live numbers outrank reminders to check — the
-     * Quick Settings tile is the shortcut to the account that most needs a look. Ties keep
-     * their order.
-     */
-    internal fun byNeed(
-        accounts: List<MonitoredAccount>,
-        windows: Map<String, List<UsageWindow>>,
-        now: Instant,
-    ): List<MonitoredAccount> {
-        val headline = accounts.associate { it.id to leadWindow(windows[it.id].orEmpty(), now, ZoneId.systemDefault()) }
-        fun rank(a: MonitoredAccount): Int {
-            val w = headline[a.id] ?: return 5
-            return when (DashboardPolicy.usageAxis(w, now)) {
-                UsageAxis.URGENT -> 0
-                UsageAxis.USE_SOON -> 1
-                UsageAxis.HEALTHY -> 2
-                UsageAxis.EXHAUSTED -> 3
-                UsageAxis.RESET_PASSED -> 4
-                UsageAxis.UNKNOWN -> 5
-            }
-        }
-        return accounts.sortedWith(
-            compareBy<MonitoredAccount> { rank(it) }
-                // Among accounts at risk, the one with more to lose first.
-                .thenByDescending { a -> headline[a.id]?.let { DashboardPolicy.capacityAtRisk(it, now) } ?: 0.0 },
-        )
-    }
 
     /** How many account rows to show, and whether they are the one-line [compact] form. */
     internal data class Fit(val rows: Int, val compact: Boolean)

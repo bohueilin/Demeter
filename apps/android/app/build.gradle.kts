@@ -14,14 +14,14 @@ val keystoreProperties = Properties().apply {
 
 android {
     namespace = "com.demeter.app"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.demeter.app"
         minSdk = 29
-        targetSdk = 35
-        versionCode = 26
-        versionName = "2.1.2"
+        targetSdk = 36
+        versionCode = 27
+        versionName = "2.2.0"
     }
 
     signingConfigs {

@@ -224,7 +224,7 @@ private fun ComparePane(
 
             if (primary == null) {
                 Text(
-                    if (mine.isEmpty()) "No usage windows yet." else NEEDS_READING,
+                    if (mine.isEmpty()) "No usage windows yet." else needsReading(provider),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

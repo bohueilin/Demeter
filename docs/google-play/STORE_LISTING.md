@@ -1,4 +1,4 @@
-# Demeter — Google Play Store Listing (v0.1)
+# Demeter — Google Play Store Listing (v2.2)
 
 Status: draft for review. All copy below follows PRD v2.1 §22 (Play compliance, approved/avoided
 language) and the v2.2 addendum §8 (shipped demo scope). Copy describes only what v0.1 actually
@@ -18,10 +18,10 @@ Demeter — AI Usage Monitor
 ## 2. Short description (max 80 characters)
 
 ```
-Track AI usage allowances you enter yourself. Local-only, no sign-in, no ads.
+See which AI allowance to use next, before it resets. On-device, no sign-in.
 ```
 
-77 characters.
+75 characters.
 
 Alternative (71 characters), if "allowances" tests poorly:
 
@@ -31,25 +31,26 @@ Track your AI usage limits and reset times. 100% on-device. No sign-in.
 
 ## 3. Full description (max 4000 characters)
 
-The block below is 2,833 characters — well under the 4,000 limit, leaving room for localized
+The block below is 2,456 characters — well under the 4,000 limit, leaving room for localized
 expansion.
 
 ```
-Keep track of the AI usage allowances you enter yourself — and get a heads-up before they reset.
+Know which AI allowance to use next, before it resets.
 
-If you use ChatGPT, Claude, or other AI assistants across several accounts, it is easy to lose track of which allowance resets when. Demeter gives you one calm dashboard for the usage information you record, plus optional reminders before a reset window closes.
+If you use several AI assistants, it is easy to lose what you paid for: one plan resets tomorrow with most of it unused while you wait on another. Demeter puts them in one list, most urgent first.
 
 WHAT DEMETER DOES
-• One dashboard for the AI usage you record. For each account you add, see remaining usage (when you have entered it), when you last updated it, and a countdown to the next reset.
-• Fast updates. Type a percentage, or paste the usage text shown by your provider and let Demeter suggest the matching fields — you always review before anything is saved.
-• Best-effort reminders. Choose how long before a reset you want a nudge and how fresh your data must be for Demeter to mention remaining usage. Previews show exactly what each notification will say.
-• Honest by design. Every card shows where a number came from and how old it is. If remaining usage is unknown, the card says so — Demeter never invents a value.
-• Plain-language history. See what changed and what Demeter did (or deliberately did not do) about your reminders, and why.
+• Suggested next. Accounts are ranked by how much is left against how soon it resets, with a simple daily pace to use it all.
+• Only what matters now. Expired limits step aside; upcoming resets lead.
+• Update by screenshot. Turn on the Screenshot Inbox, choose your screenshots folder, and take a screenshot of a usage page. Demeter reads it on your phone and updates the right account. Anything it is unsure about waits for you, and updates can be undone.
+• Optional desktop helper. A small open tool for your own computer can pass along the usage reports that some command-line AI tools provide.
+• Reminders before a reset, a home-screen widget and a Quick Settings tile.
+• Honest by design. Every figure shows its source and age. Demeter never invents a value.
 
 WHAT DEMETER DOES NOT DO
-• It does not connect to your ChatGPT, Claude, or any other provider account. No sign-in, no passwords, no API keys — ever.
-• It does not scrape, poll, or read live usage from any provider. Every number in Demeter is something you typed or pasted.
-• It does not promise exact reminder times. Reminders are scheduled as best-effort, inexact notifications; Android may delay or batch them, especially under battery saving. Demeter tells you this up front instead of pretending otherwise.
+• It does not sign in to your AI accounts. No passwords, no API keys.
+• It does not connect to any provider. It reads only what you type, paste, screenshot or send from your own computer.
+• It does not promise exact reminder times. Android may delay them, especially under battery saving.
 
 PRIVATE BY DEFAULT
 • 100% on-device: this version makes no network connections at all — no servers, no cloud, no sync.

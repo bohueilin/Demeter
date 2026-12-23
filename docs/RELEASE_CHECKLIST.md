@@ -1,7 +1,7 @@
 # Demeter — Google Play Release Checklist
 
-**App:** Demeter — AI Usage Monitor (`com.demeter.app`, minSdk 29, targetSdk 35)
-**Starting point:** debug APK verified on emulator. Release build type currently has `isMinifyEnabled = false`, no signing config, `versionCode = 1`, `versionName = "0.1.0-demo"`.
+**App:** Demeter — AI Usage Monitor (`com.demeter.app`, minSdk 29, targetSdk 36)
+**Status 2026-12-23 (v2.2.0, versionCode 27):** Phases 1 and 3 are configured: targets Android 16 (required for new apps since 2026-08-31), release build is minified, 64-bit native libraries are 16 KB aligned, and only the two expected permissions remain. The walkthrough in 3.4 has not been repeated on this version. **Blocking:** the upload keystore is not on this Mac (Phase 2), so the bundle is unsigned. **Still to do:** host the privacy policy, new screenshots and feature graphic, decide on the provider logos (see the trademark note in the design addendum §8.3), then Phases 5–9.
 **Module:** `apps/android/app/build.gradle.kts` is the only Gradle file that changes below.
 
 Work through the phases in order. Each phase assumes the previous one is done.

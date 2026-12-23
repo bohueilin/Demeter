@@ -110,8 +110,10 @@ object DashboardPolicy {
     )
 
     /**
-     * Capacity-at-risk score: remaining capacity that is about to be lost at reset.
-     * Used only for the "Suggested next" summary line — card order itself stays stable.
+     * How urgently to use a window: what is left, divided by the days until it resets (plus one,
+     * so the last hours don't run off to infinity). 68% left with 3 days to go scores 17; 34%
+     * with 6 days, 5; 90% resetting tomorrow, 45. The one score behind the card order, the
+     * "Suggested next" banner and the widget. Zero when nothing would be lost at a known reset.
      */
     fun capacityAtRisk(window: UsageWindow, now: Instant, zone: ZoneId = ZoneId.systemDefault()): Double {
         val cap = window.capacity as? CapacityState.Known ?: return 0.0
@@ -119,27 +121,27 @@ object DashboardPolicy {
         // A date-only reset may come at any moment of its day: until that day is over (as
         // usageAxis judges it) what is left is still at risk, and most urgently so.
         if (window.resetHasPassed(now, zone) || cap.remainingPercent <= 0) return 0.0
-        val hoursLeft = Duration.between(now, resetAt).toMinutes().coerceAtLeast(0) / 60.0
-        val urgency = when {
-            hoursLeft <= 6 -> 1.0
-            hoursLeft <= 24 -> 0.6
-            hoursLeft <= 72 -> 0.3
-            else -> 0.1
-        }
-        return cap.remainingPercent * urgency
+        val score = cap.remainingPercent / (1.0 + daysLeft(resetAt, now))
+        // Usage only grows within a cycle, so an old reading overstates what is left.
+        val stale = FreshnessPolicy.evidenceAxis(window.observedAt, window.effectiveDuration, now) == EvidenceAxis.STALE
+        return if (stale) score * STALE_DISCOUNT else score
     }
 
-    /**
-     * The single most actionable window across accounts, if any stands out. A stale reading
-     * never outranks a fresher one: its figure may no longer hold.
-     */
+    /** Percent a day that would use the window up by its reset; null under a day, or with nothing to use. */
+    fun percentPerDay(window: UsageWindow, now: Instant, zone: ZoneId = ZoneId.systemDefault()): Int? {
+        if (capacityAtRisk(window, now, zone) <= 0.0) return null
+        val days = daysLeft(window.resetAt ?: return null, now)
+        if (days < 1) return null
+        return Math.round((window.capacity as CapacityState.Known).remainingPercent / days).toInt().coerceAtLeast(1)
+    }
+
+    private fun daysLeft(resetAt: Instant, now: Instant): Double =
+        Duration.between(now, resetAt).toMinutes().coerceAtLeast(0) / (24 * 60.0)
+
+    /** The window to use next, if any stands out: the highest [capacityAtRisk]. */
     fun suggestedNext(windows: List<UsageWindow>, now: Instant, zone: ZoneId = ZoneId.systemDefault()): UsageWindow? =
-        windows
-            .filter { capacityAtRisk(it, now, zone) >= MEANINGFUL_REMAINING_PERCENT * 0.3 }
-            .maxWithOrNull(
-                compareBy<UsageWindow> {
-                    FreshnessPolicy.evidenceAxis(it.observedAt, it.effectiveDuration, now) != EvidenceAxis.STALE
-                }
-                    .thenBy { capacityAtRisk(it, now, zone) },
-            )
+        windows.filter { capacityAtRisk(it, now, zone) >= WORTH_SUGGESTING }.maxByOrNull { capacityAtRisk(it, now, zone) }
+
+    private const val STALE_DISCOUNT = 0.5
+    private const val WORTH_SUGGESTING = 5.0
 }

@@ -84,7 +84,7 @@ object ScreenClassifier {
     private val DEMETER_OWN = Regex(
         """\bdemeter\b|^(?:import|save) \d+ windows?$|\bupdate usage\b|\badd window\b|\breminders (?:on|off|blocked)\b|""" +
             """\d% used\s*[·•.]\s*\d{1,3}% left|(?:^|[·•.]\s*)in \d+[dhm]\b|\bupdated \d+[dhm]\b|""" +
-            """\breview \d* ?screenshots?\b|^usage as of (?:just now|\d+[dhm]\b)|\bshow all accounts\b|\badd as new \w+ account\b|""" +
+            """\breview \d* ?screenshots?\b|^usage as of (?:just now|\d+[dhm]\b)|\bshow all accounts\b|\bsuggested next\b|\ba day uses it all\b|\breset is set when you first use it\b|\badd as new \w+ account\b|""" +
             """(?:\d% left|\bused up|\bremaining not shown)\s*[·•.\-–]?\s*(?:resets\b|no reset time read\b)""",
         RegexOption.IGNORE_CASE,
     )
