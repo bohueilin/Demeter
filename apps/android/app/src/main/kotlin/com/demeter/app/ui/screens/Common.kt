@@ -346,7 +346,7 @@ fun providerLogoRes(provider: Provider): Int? = when (provider) {
     Provider.ANTHROPIC -> R.drawable.ic_provider_anthropic
     Provider.GOOGLE -> R.drawable.ic_provider_google
     Provider.MUSE -> R.drawable.ic_provider_muse
-    Provider.PERPLEXITY -> null
+    Provider.PERPLEXITY -> R.drawable.ic_provider_perplexity
 }
 
 /**
