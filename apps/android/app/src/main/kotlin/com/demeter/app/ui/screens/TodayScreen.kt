@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Inbox
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.PriorityHigh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Splitscreen
 import androidx.compose.material3.Card
@@ -476,6 +477,9 @@ private fun ReviewBanner(count: Int, onOpen: () -> Unit, modifier: Modifier = Mo
     }
 }
 
+/** Bright red in both themes, so the one thing to act on stands out; white text on it is 4.98:1. */
+private val SUGGESTED_RED = Color(0xFFD32F2F)
+
 @Composable
 private fun SuggestedNextBanner(
     suggestion: UsageWindow,
@@ -487,11 +491,15 @@ private fun SuggestedNextBanner(
     Card(
         onClick = onOpen,
         modifier = modifier,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+        colors = CardDefaults.cardColors(containerColor = SUGGESTED_RED),
     ) {
         Column(Modifier.padding(14.dp)) {
-            Text("Suggested next", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
-            Spacer(Modifier.height(2.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.PriorityHigh, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Suggested next", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = Color.White)
+            }
+            Spacer(Modifier.height(4.dp))
             val remaining = (suggestion.capacity as? com.demeter.domain.model.CapacityState.Known)?.remainingPercent
             Text(
                 buildString {
@@ -504,7 +512,7 @@ private fun SuggestedNextBanner(
                     append(" · updated ${TimeFormat.agoPhrase(suggestion.observedAt, now)}")
                 },
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                color = Color.White,
             )
         }
     }
