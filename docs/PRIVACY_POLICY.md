@@ -1,68 +1,69 @@
-# Privacy Policy — Demeter (AI Usage Monitor)
+# Privacy Policy: Demeter (AI Usage Reminder)
 
-**Effective date:** November 30, 2026
-**Applies to:** Demeter — AI Usage Monitor, Android app version 2.0 (package `com.demeter.app`)
+**Effective date:** December 24, 2026
+**Applies to:** the Demeter Android app, version 2.3.0 and later (package `com.demeter.app`)
 
-Demeter is a local-only Android app that helps you keep track of the AI usage allowances of your ChatGPT, Claude, Gemini, Perplexity, and Muse accounts, and reminds you before those allowances reset. This policy explains, in plain language, what data the app handles and what it never does.
+Demeter shows what's left in your AI tools, when it resets, and which one to use next.
 
-The short version: **everything you put into Demeter stays on your device. The app makes no network connections of any kind.**
+The short version: **everything stays on your phone. Demeter has no internet access, no accounts, no ads and no tracking.** Your numbers leave the phone only when you export or email them yourself.
 
-## 1. What data the app stores
+## 1. What Demeter stores, on your phone only
 
-Demeter stores only the information you type or paste into it yourself:
+- **Your tools:** which ones you picked, and any name you give them. A name doesn't need to be, and shouldn't be, an email address or a password.
+- **Your numbers:** what's left, when it resets, and when each was checked. You type them in, or Demeter reads them from a screenshot you choose or share. Demeter never connects to an AI tool to get them.
+- **Reading new screenshots, only if you turn it on:** you choose one folder, and Demeter reads new pictures in it on your phone. For each one it notes, under a scrambled ID, that it looked and what it found, for example "not a usage page". It keeps no picture, no text from a picture and no file name.
+- **Pictures it wasn't sure about:** the numbers it read, until you press Save or Don't save.
+- **Mac helper, only if you set it up:** the name you chose for your Mac and its public key, which is how Demeter checks that an update really came from it.
+- **Reminders and settings,** and your email address if you typed one in under *Email a summary*.
+- **History:** what Demeter did and when, so you can check it.
 
-- **Usage evidence.** Usage percentages, remaining amounts, and reset times — entered by you, pasted, read from a screenshot you take, or delivered by the optional Mac bridge you set up. Demeter never connects to any provider to fetch this.
-- **Screenshot Inbox records (only if you turn it on).** For each new screenshot in the one folder you choose, Demeter remembers that it looked at the file and what it found (for example "not a usage screen"). It never keeps the image or its text; for a usage screen it keeps only the parsed numbers.
-- **Mac bridge pairing (only if you set it up).** Your Mac's chosen name and its public key, which Demeter uses to check that snapshots really came from your Mac.
-- **Account nicknames.** Labels you choose to tell your monitored accounts apart (for example, "Work ChatGPT"). These are just names you pick; they do not need to be — and should not be — real email addresses or credentials.
-- **Reminder rules and settings.** Your thresholds, quiet hours, snooze choices, and notification preferences.
-- **Audit events.** A local log the app keeps so it can show you why a reminder fired, was suppressed, or was rescheduled.
+## 2. What Demeter does not do
 
-All of this lives in a local database on your device. It is never transmitted anywhere.
+- **No internet.** The app doesn't ask Android for internet access, so it can't send your data to us or to anyone else.
+- **No sign-in and no passwords.** Demeter never asks for, accepts or stores a password, API key or other credential.
+- **No analytics, crash reporting or ads.**
+- **No selling or sharing.** We never receive your data, so there is nothing to sell or share.
+- **No cloud backup.** Android's automatic backup is turned off for this app.
 
-## 2. What the app does NOT collect or do
+## 3. When your numbers leave the phone
 
-- **No network transmission.** The app does not request the Internet permission and makes no network calls at all. Nothing you enter ever leaves your device through the app.
-- **No accounts or sign-in.** There is nothing to register for and no login.
-- **No credentials.** Demeter never asks for, accepts, or stores passwords, API keys, session tokens, or any other provider credentials. This is a hard product rule.
-- **No analytics, no crash reporting, no ads.** There are no tracking SDKs, advertising SDKs, or telemetry of any kind.
-- **No selling or sharing of data.** We do not sell, share, rent, or disclose your data to anyone. We could not even if we wanted to: the app has no way to send it to us or to any third party.
-- **No cloud backup.** Android's automatic backup is disabled for this app (`allowBackup=false`, plus data extraction rules), so your data is not copied into cloud backups.
+Only when you do it:
 
-## 3. Notifications
+- **Export** opens Android's share menu with your numbers as text. You choose where they go.
+- **Email** opens a draft in your own mail app. You press Send.
 
-If you enable reminders, Demeter shows local notifications before an allowance reset. Depending on the detail level you choose, a notification may include an account nickname and the usage figures you entered (for example, a remaining percentage and reset time). You can choose a generic detail level that shows none of this. Notifications use Android's private lock-screen visibility by default, and you can further control what appears on the lock screen through Android's notification settings. Notification content is generated on your device and is never logged or sent anywhere.
+From then on, the app you chose handles them under its own privacy policy. The *Open* buttons open a tool's own page in its app or your browser; Demeter passes on nothing about you.
 
-## 4. Permissions and why the app asks for them
+## 4. Notifications
 
-Demeter requests only two permissions:
+Reminders are made on your phone and appear only there. They name the tool, what was left and when it resets. A locked screen shows only a general line, unless you allow more in Android's settings.
 
-- **Notifications (`POST_NOTIFICATIONS`).** Requested only when you turn on reminders, so the app can show them. If you decline, the app still works — you just won't get reminder notifications.
-- **Run at boot (`RECEIVE_BOOT_COMPLETED`).** Lets the app reschedule your reminders after the device restarts, since Android clears scheduled alarms on reboot.
+## 5. Permissions
 
-The app does not request the Internet permission, location, contacts, camera, microphone, storage, photos, or any other permission. The optional Screenshot Inbox and Mac bridge read only the specific folder you pick in Android's own folder picker; that access needs no permission, can be revoked by turning the feature off, and ends when you delete all data.
+- **Notifications:** asked for only when you want reminders. Without it, everything else still works.
+- **Run at startup:** sets your reminders again after the phone restarts.
 
-## 5. Data retention and deletion
+Demeter asks for no other permission: not internet, storage, photos, camera, location or contacts. The folder for new screenshots and the one for the Mac helper are chosen by you in Android's own folder picker. That access ends when you turn the feature off or delete all data.
 
-- Your data stays on your device for as long as you keep it. There is no server copy — none exists.
-- You can delete an individual monitored account (with its usage history, reminders, and audit events) inside the app.
-- You can delete **all** app data at any time with the delete-all option in Settings.
-- Uninstalling the app removes everything the app stored. Because backups are disabled, no copy survives in cloud backups.
+## 6. Keeping and deleting
 
-## 6. Children
+- Your data stays until you delete it. There is no copy anywhere else.
+- **Remove a tool** to delete its numbers, reminders and history.
+- **Settings → Delete all data** deletes everything Demeter stores.
+- Uninstalling the app does the same.
 
-Demeter is not directed at children under 13, and we do not knowingly collect information from children. (In practice, the app collects no information from anyone — see section 2.)
+## 7. Children
 
-## 7. Changes to this policy
+Demeter is not directed at children under 13, and we do not knowingly collect information from children. In practice it collects no information from anyone.
 
-If a future version of Demeter changes how data is handled — for example, if an optional cloud feature were ever added — this policy will be updated before that version ships, the effective date above will change, and any new data handling will require your explicit opt-in inside the app.
+## 8. Changes to this policy
 
-## 8. Contact
+If a future version handles data differently, this policy will change before that version is released, the date above will change, and anything new will be off until you turn it on.
 
-Questions about this policy or the app's privacy practices:
+## 9. Contact
 
 **Email:** bohueilin@gmail.com
 
-## 9. Independence
+## 10. Independence
 
-Demeter is an independent app. It is not affiliated with, endorsed by, or sponsored by OpenAI, Anthropic, or Google. Product names are used only to describe compatibility.
+Demeter is an independent app. It is not made by, endorsed by or connected to OpenAI, Anthropic, Google, Perplexity or Meta. Product names are used only to say which tool a number belongs to.

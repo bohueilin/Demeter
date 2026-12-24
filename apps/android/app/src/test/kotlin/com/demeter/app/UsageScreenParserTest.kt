@@ -13,6 +13,7 @@ import org.junit.Test
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
+import java.time.ZoneOffset
 
 /**
  * OCR layouts shared by the parser, classifier and importer tests. Claude, ChatGPT and Gemini
@@ -190,145 +191,139 @@ internal object Screens {
         line("84%", 980, 65),
     )
 
-    // Demeter's own screens show its own numbers, possibly projected or stale: never a provider's.
-    val demeterImport = listOf(
-        line("Import 3 windows", 250, 200),
-        line("Current session", 220, 345),
-        line("84% used · 16% left", 260, 395),
-        line("Resets Nov 30, 2026 5:58 PM · in 58m", 330, 440),
-        line("All models", 180, 560),
-        line("24% used · 76% left", 260, 610),
-        line("Resets Dec 1, 2026 10:59 AM · in 17h 59m", 340, 655),
-        line("Fable only", 150, 775),
-        line("0% used · 100% left", 260, 825),
-        line("You haven't used Fable yet", 240, 870),
-        line("Save 3 windows", 450, 1000),
+    // Demeter's own pages, as the page lays them out.
+    private val demeterToday = listOf(
+        line("Demeter", 150, 220),
+        line("Use Claude next", 400, 420),
+        line("72% left", 250, 600),
+        line("Screenshot 27 min ago", 820, 620),
+        line("Resets Sat, in 2 days", 300, 770),
+        line("That's about 35% a day until then.", 330, 825),
+        line("Open Claude", 540, 957),
+        line("After that", 130, 1325),
+        line("ChatGPT", 320, 1440),
+        line("55% left", 815, 1447),
+        line("Resets Mon, in 4 days", 390, 1500),
+        line("27 min ago", 820, 1505),
+        line("Update my numbers", 540, 2247),
     )
 
-    // An account screen scrolled past its buttons: only the row formats give it away.
-    val demeterAccount = listOf(
-        line("Work", 200, 150),
-        line("Claude", 200, 190),
-        line("Current session", 200, 400),
-        line("Session · Screenshot", 220, 440),
-        line("16% left", 200, 500),
-        line("Resets Nov 30, 2026 5:58 PM · in 58m", 330, 560),
-        line("Use soon", 150, 620),
-        line("Stale · Updated 3d ago", 400, 620),
-        line("All models", 200, 760),
-        line("Weekly · Screenshot", 220, 800),
-        line("76% left", 200, 860),
-        line("Resets Dec 1, 2026 10:59 AM · in 17h 59m", 340, 920),
+    private val demeterTool = listOf(
+        line("Claude", 300, 220),
+        line("Weekly limit", 380, 455),
+        line("72% left", 250, 600),
+        line("Resets Sat, in 2 days", 300, 770),
+        line("Dec 26, 2026 9:11 AM", 290, 820),
+        line("From your Mac 25 min ago. Tap to correct it.", 420, 940),
+        line("Other limits", 180, 1260),
+        line("5-hour limit", 200, 1365),
+        line("64% left", 830, 1390),
+        line("Resets in 2h 59m", 220, 1420),
     )
 
-    val demeterToday = listOf(
-        line("Today · Monday, November 30", 300, 150),
-        line("Work", 150, 300),
-        line("Claude", 150, 340),
-        line("Current session", 400, 430),
-        line("16%", 150, 450),
-        line("Resets Nov 30, 5:58 PM", 420, 470),
-        line("In 58m", 360, 500),
-        line("Updated 3m ago", 200, 600),
-        line("All models 76% left · Fable only 100% left", 350, 650),
-        line("Screenshot · 3 windows · Reminders off", 350, 700),
+    // Review lists the very numbers Demeter wasn't sure about.
+    private val demeterReview = listOf(
+        line("Is this right?", 300, 220),
+        line("Claude", 340, 400),
+        line("This looks like Claude, but Demeter isn't sure.", 500, 520),
+        line("Current session", 230, 620),
+        line("16% left, resets in 58 min", 300, 665),
+        line("All models", 200, 730),
+        line("76% left, resets tomorrow, 10:59 AM", 380, 775),
+        line("Don't save", 700, 900),
+        line("Save", 920, 900),
     )
 
-    // Review lists the very numbers Demeter refused to apply, one "• label: … · resets …" per row.
-    val demeterReview = listOf(
-        line("Review screenshots", 300, 150),
-        line("Claude usage screen", 300, 300),
-        line("Usage as of 3m ago", 260, 340),
-        line("This looks like Claude, but not clearly enough to apply on its own.", 500, 400),
-        line("• Current session: 16% left · resets Nov 30, 2026 5:58 PM", 520, 470),
-        line("• All models: 76% left · resets Dec 1, 2026 10:59 AM", 500, 510),
-        line("• Fable only: 100% left · You haven't used Fable yet", 480, 550),
-        line("Apply to", 150, 620),
-        line("Work", 150, 680),
-        line("Not Claude? Show all accounts", 330, 740),
-        line("Apply", 130, 820),
-        line("Add as new Claude account", 400, 820),
-        line("Discard", 650, 820),
+    private val demeterTypeIn = listOf(
+        line("All models", 300, 220),
+        line("Copy what Claude's usage page says.", 400, 370),
+        line("24 %", 200, 630),
+        line("used", 480, 620),
+        line("left", 640, 620),
+        line("Used up", 190, 760),
+        line("It doesn't say", 480, 760),
+        line("So 76% left.", 200, 840),
+        line("Resets tomorrow, 10:59 AM", 330, 1150),
     )
 
-    // Only the Review rows, with OCR dropping each bullet and colon: the labels then read
-    // exactly like Claude's own rows.
-    val demeterReviewRowsOnly = listOf(
-        line("Claude usage screen", 300, 300),
-        line("Current session 16% left · resets Nov 30, 2026 5:58 PM", 520, 470),
-        line("All models 76% left · resets Dec 1, 2026 10:59 AM", 500, 510),
-        line("Fable only 100% left · You haven't used Fable yet", 480, 550),
+    // The notification shade, and the page that previews the same words.
+    private val demeterReminder = listOf(
+        line("Claude: 72% left · resets Sat, in 2 days", 500, 900),
+        line("Weekly limit, checked 25 min ago. Use it before it resets.", 520, 950),
     )
 
-    // The same rows when OCR also loses the small "·" between figure and reset, or reads it as "-".
-    val demeterReviewRowsMangled = listOf(
-        line("Current session 16% left resets Nov 30, 2026 5:58 PM", 520, 470),
-        line("All models 76% left - resets Dec 1, 2026 10:59 AM", 500, 510),
+    // A reminder with an old number names the limit as its page does.
+    private val demeterOldReminder = listOf(
+        line("Claude (All models) resets Sat, in 2 days", 500, 900),
+        line("You had 72% left 2 days ago. Take a new screenshot", 520, 950),
+        line("to see what is left now.", 300, 990),
     )
 
-    val demeterCompare = listOf(
-        line("Compare", 200, 150),
-        line("Work", 250, 300),
-        line("Claude", 250, 340),
-        line("Open", 800, 320),
-        line("76%", 160, 450),
-        line("left", 160, 490),
-        line("All models", 400, 420),
-        line("Resets Dec 1, 2026 10:59 AM", 450, 460),
-        line("in 17h 59m", 380, 500),
-        line("Healthy", 360, 560),
-        line("Updated just now", 400, 610),
-        line("Reminders on", 380, 660),
+    // The reminder's own page, its last lines half hidden by a small preview of another picture.
+    private val demeterReminderPage = listOf(
+        line("Reminders", 200, 260),
+        line("When it resets", 550, 500),
+        line("Only if at least this much is left", 400, 860),
+        line("Any amount", 230, 970),
+        line("1%", 440, 970),
+        line("50%", 940, 970),
+        line("Remind me anyway", 380, 1520),
+        line("l models) resets tomorrow, 9:44 AM", 560, 1820),
+        line("4% left 8h 2m ago. Take a new screenshot to", 620, 1870),
     )
 
-    val demeterCapture = listOf(
-        line("Automatic capture", 250, 150),
-        line("Demeter can keep itself up to date. Everything here runs on this phone or your own", 500, 250),
-        line("Screenshots", 200, 350),
-        line("Watching Pictures/Screenshots", 300, 400),
-        line("Last checked 5m ago · 2 imported this week", 350, 450),
-        line("Apply sure matches by themselves", 330, 520),
-        line("Check now", 200, 600),
-        line("1 screenshot imported", 250, 650),
-        line("Review 1 screenshot", 250, 720),
+    // In large text a notification is cut before it says when the number was checked.
+    private val demeterReminderCut = listOf(
+        line("ChatGPT: 55% left · resets in 23h 59m", 500, 900),
+        line("Weekly usage limit, c…", 520, 950),
+    )
+
+    private val demeterHistory = listOf(
+        line("History", 200, 260),
+        line("Updated from your screenshot: Current session 64%", 500, 400),
+        line("left · All models 72% left · Fable only 100% left.", 500, 450),
+        line("3 min ago", 200, 500),
+        line("Reminder sent on time, 1 day before the reset.", 480, 600),
+    )
+
+    private val demeterUpdated = listOf(
+        line("Claude updated", 300, 900),
+        line("Checked just now: Weekly limit 72% left", 500, 950),
     )
 
     // A home screen with the widget on it.
-    val demeterWidget = listOf(
+    private val demeterWidget = listOf(
         line("9:41", 150, 65),
-        line("Demeter", 150, 300),
-        line("+2 more", 800, 300), // hidden accounts, counted on the title line
-        line("Work", 150, 350),
+        line("Use Work next", 170, 300),
+        line("+2 more", 800, 300),
+        line("Work", 200, 350),
         line("42% left", 800, 350),
-        line("Resets Tue 11:00 AM", 230, 390),
-        line("as of 9:14 AM", 780, 390),
-        line("Personal", 160, 450),
-        line("Reset", 800, 450),
-        line("Reset passed · check usage", 260, 490),
-        line("as of Nov 24", 780, 490),
+        line("Resets Tue 11:00 AM", 290, 390),
+        line("checked 9:14 AM", 780, 390),
+        line("Personal", 220, 450),
+        line("Needs a new number", 300, 490),
     )
 
-    // A narrow widget: the title is cut to "Deme…" and the nickname is the app's name.
-    val demeterWidgetTitleCut = listOf(
-        line("Deme…", 120, 300),
-        line("Claude", 150, 350),
+    // A narrow widget: the title is cut short and the nickname is the app's name.
+    private val demeterWidgetTitleCut = listOf(
+        line("Use Cla…", 120, 300),
+        line("Claude", 200, 350),
         line("42% left", 800, 350),
-        line("Resets Tue 11:00 AM", 230, 390),
-        line("as of 9:14 AM", 780, 390),
+        line("Resets Tue 11:00 AM", 290, 390),
+        line("checked 9:14 AM", 780, 390),
     )
 
-    // The widget's one-line rows, age before the figure, with no title in the screenshot at all.
-    val demeterWidgetCompact = listOf(
+    // The widget's one-line row, age before the figure, with no title in the picture at all.
+    private val demeterWidgetCompact = listOf(
         line("ChatGPT", 150, 350),
-        line("as of Nov 24 · 42% left", 700, 350),
-        line("Resets Thu 3:50 PM", 230, 390),
+        line("checked Nov 24 · 42% left", 700, 350),
     )
 
-    /** Every Demeter screen that shows usage numbers, as the Screenshot Inbox might read it. */
+    /** Everything of Demeter's that shows usage numbers, whole or cropped. */
     val demeterOwn = listOf(
-        demeterImport, demeterAccount, demeterToday, demeterReview, demeterReviewRowsOnly,
-        demeterReviewRowsMangled, demeterCompare, demeterCapture, demeterWidget,
-        demeterWidgetTitleCut, demeterWidgetCompact,
+        demeterToday, demeterToday.subList(1, 7), demeterTool, demeterReview, demeterTypeIn,
+        demeterReminder, demeterOldReminder, demeterReminderPage, demeterReminderCut, demeterHistory, demeterUpdated,
+        demeterWidget, demeterWidgetTitleCut, demeterWidgetCompact,
     )
 
     // Codex's usage page (chatgpt.com/codex/settings/usage): a 5-hour window above the weekly one.
@@ -535,6 +530,44 @@ class UsageScreenParserTest {
         assertNotNull(windows[2].resetAt)
     }
 
+    @Test
+    fun pastedResetBelongsToTheLimitItStandsWith() {
+        fun read(text: String) = UsageScreenParser.parseText(text, now, zone).map { Triple(it.label, it.remainingPercent, it.resetAt) }
+        val session = Instant.parse("2026-07-13T19:50:00Z")
+        val weekly = Instant.parse("2026-07-21T09:00:00Z")
+        // ChatGPT and Gemini write the reset under the amount, and an amount may be cut in two.
+        assertEquals(
+            listOf(Triple("5 hour usage limit", 62, session), Triple("Weekly usage limit", 88, weekly)),
+            read(
+                """
+                5 hour usage limit
+                62%
+                remaining
+                Resets 7:50 PM
+                Weekly usage limit
+                88% remaining
+                Resets Jul 21, 2026 9:00 AM
+                Usage limit resets
+                Full reset
+                Expires 8/11
+                """.trimIndent(),
+            ),
+        )
+        // The last limit has no reset of its own: it never borrows another one's.
+        assertEquals(
+            listOf(Triple("Current usage", 89, session), Triple("Weekly limit", 91, null)),
+            read("Current usage\n11% used\nResets at 7:50 PM\nWeekly limit\n9% used"),
+        )
+        // A bare number could be either, so it is left out.
+        assertEquals(emptyList<Any>(), read("Weekly limit\n62%\nResets at 7:50 PM"))
+    }
+
+    @Test
+    fun aCurrentWeekIsAWeeklyLimit() {
+        val windows = UsageScreenParser.parseText("Current session\n5% used\nCurrent week (all models)\n48% used", now, zone)
+        assertEquals(listOf(WindowKind.SESSION, WindowKind.WEEKLY), windows.map { it.kind })
+    }
+
     // --- Formats the Screenshot Inbox meets on Gemini, Perplexity and Muse ---
 
     @Test
@@ -707,5 +740,21 @@ class UsageScreenParserTest {
         val zeroHours = weeklyRow("Resets in 2d 0h")
         assertEquals(now.plus(Duration.ofDays(2)), zeroHours.resetAt)
         assertTrue(zeroHours.resetTimeShown)
+    }
+
+    @Test
+    fun aTypedResetIsReadAsThePageShowsIt() {
+        val now = Instant.parse("2026-12-24T16:00:00Z") // a Thursday
+        fun typed(text: String) = UsageScreenParser.typedReset(text, now, ZoneOffset.UTC)
+        fun shown(iso: String) = Instant.parse(iso) to true
+        assertEquals(shown("2026-12-26T13:31:00Z"), typed("Dec 26, 2026 1:31 PM"))
+        assertEquals(shown("2026-12-31T13:30:00Z"), typed("Dec 31, 1:30 PM"))
+        assertEquals(shown("2026-12-24T19:05:00Z"), typed("3 hr 5 min"))
+        assertEquals(shown("2026-12-24T19:05:00Z"), typed("Resets in 3 hr 5 min"))
+        assertEquals(shown("2026-12-29T10:59:00Z"), typed("Tue 10:59 AM"))
+        // Only a day was given, so no time of day is made up.
+        assertEquals(Instant.parse("2026-12-31T00:00:00Z") to false, typed("Dec 31"))
+        assertNull(typed(""))
+        assertNull(typed("soon"))
     }
 }

@@ -19,7 +19,11 @@ import java.time.ZoneId
  */
 object ReminderPolicy {
 
+    private const val MINUTES_A_DAY = 24 * 60
     private val QUIET_FLOOR_BEFORE_RESET: Duration = Duration.ofMinutes(15)
+
+    /** When a reminder comes for a reset known only by its date: midnight would wake people. */
+    private val DATE_ONLY_MORNING: Duration = Duration.ofHours(9)
 
     /** An at-reset notice later than this after the reset is noise, not news. */
     private val AT_RESET_NOTICE_LIMIT: Duration = Duration.ofHours(12)
@@ -39,8 +43,8 @@ object ReminderPolicy {
      * current cycle, so a projected reset renews the rule every cycle. An at-reset notice
      * that quiet hours hold past its reset stays desired until it fires.
      *
-     * A reset the screen gave only by date: warnings count down to its earliest moment (that
-     * day's midnight), and the at-reset notice waits until the day is over, when it is true.
+     * A reset the screen gave only by date: warnings count whole days back from that day, and
+     * the at-reset notice waits until the day is over, when it is true. Both come in the morning.
      */
     fun desiredTriggers(
         rule: ReminderRule,
@@ -69,7 +73,8 @@ object ReminderPolicy {
         val resetAt = cycle.resetAt ?: return emptyList()
         val certainBy = resetCertainBy(resetAt, cycle.resetTimeShown, zone)
         return leads.mapNotNull { lead ->
-            val nominal = if (lead == AT_RESET_LEAD_MINUTES) certainBy else resetAt.minus(Duration.ofMinutes(lead.toLong()))
+            val morning = if (!cycle.resetTimeShown && lead % MINUTES_A_DAY == 0) DATE_ONLY_MORNING else Duration.ZERO
+            val nominal = (if (lead == AT_RESET_LEAD_MINUTES) certainBy else resetAt.minus(Duration.ofMinutes(lead.toLong()))).plus(morning)
             // A passed at-reset time survives only if quiet hours moved it after now (checked below).
             if (lead != AT_RESET_LEAD_MINUTES && !nominal.isAfter(now)) return@mapNotNull null
             val (effective, shifted) = applyQuietHours(nominal, resetAt, lead, rule, zone)
@@ -161,13 +166,13 @@ object ReminderPolicy {
             if (now.isBefore(certainBy) && !nextPeriodSeen) {
                 return DeliveryDecision.Suppress(
                     "not_yet",
-                    "It's too early to say the allowance is back: the reset may not have happened yet.",
+                    "The limit may not have reset yet.",
                 )
             }
             if (now.isAfter(certainBy.plus(AT_RESET_NOTICE_LIMIT))) {
                 return DeliveryDecision.Suppress(
                     "too_late",
-                    "The reset happened more than 12 hours ago, so a late notice would be noise.",
+                    "It reset more than 12 hours ago.",
                 )
             }
             return DeliveryDecision.Deliver(ReminderIntent.RESET_HAPPENED, window.observedAt, null)
@@ -178,7 +183,7 @@ object ReminderPolicy {
             return when {
                 !stillExpected -> RESET_CHANGED
                 now.isBefore(certainBy) -> DeliveryDecision.Suppress("reset_passed", "The reset day has already begun.")
-                else -> DeliveryDecision.Suppress("reset_passed", "The reset already happened.")
+                else -> DeliveryDecision.Suppress("reset_passed", "The limit has already reset.")
             }
         }
         val current = CyclePolicy.current(window, cadence, now, zone)
@@ -190,16 +195,16 @@ object ReminderPolicy {
 
         return when (val cap = window.capacity) {
             is CapacityState.Exhausted ->
-                DeliveryDecision.Suppress("exhausted", "No usable capacity remains for this window.")
+                DeliveryDecision.Suppress("exhausted", "This limit is used up.")
 
             is CapacityState.Known -> {
                 if (cap.remainingPercent <= 0) {
-                    return DeliveryDecision.Suppress("exhausted", "No usable capacity remains for this window.")
+                    return DeliveryDecision.Suppress("exhausted", "This limit is used up.")
                 }
                 if (cap.remainingPercent < rule.minRemainingPercent) {
                     return DeliveryDecision.Suppress(
                         "below_threshold",
-                        "Remaining ${cap.remainingPercent}% is below your ${rule.minRemainingPercent}% threshold.",
+                        "Only ${cap.remainingPercent}% is left, less than the ${rule.minRemainingPercent}% you chose.",
                     )
                 }
                 val current = FreshnessPolicy.isCurrent(window, now)
@@ -210,7 +215,7 @@ object ReminderPolicy {
                     rule.evidencePolicy == EvidencePolicy.CURRENT_ONLY ->
                         DeliveryDecision.Suppress(
                             "evidence_too_old",
-                            "Your data is too old for a current-data-only reminder. Demeter stayed silent instead of guessing.",
+                            "The number may be out of date.",
                         )
 
                     else ->
@@ -224,7 +229,7 @@ object ReminderPolicy {
                 } else {
                     DeliveryDecision.Suppress(
                         "remaining_unknown",
-                        "Remaining usage is unknown and reset-time reminders are not enabled for this window.",
+                        "The amount left isn't known.",
                     )
                 }
         }

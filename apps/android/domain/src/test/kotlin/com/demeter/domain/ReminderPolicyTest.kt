@@ -341,7 +341,7 @@ class ReminderPolicyTest {
         val late = ReminderPolicy.evaluateAtDelivery(rule(), w, ResetCadence.UNKNOWN, reset, AT_RESET_LEAD_MINUTES, limit.plusSeconds(1))
         val suppress = late as DeliveryDecision.Suppress
         assertEquals("too_late", suppress.reasonCode)
-        assertEquals("The reset happened more than 12 hours ago, so a late notice would be noise.", suppress.reason)
+        assertEquals("It reset more than 12 hours ago.", suppress.reason)
     }
 
     @Test
@@ -424,19 +424,24 @@ class ReminderPolicyTest {
             .copy(resetTimeShown = false)
 
     @Test
-    fun `a date-only reset warns from its earliest moment but its notice waits for the day to end`() {
+    fun `a date-only reset is announced in the morning, once its day is over`() {
         val triggers = ReminderPolicy.desiredTriggers(rule(leads = defaultLeads), museWeekly(), ResetCadence.UNKNOWN, Instant.parse("2026-10-28T19:00:00Z"), la)
-        assertEquals(listOf(oct31.minus(Duration.ofDays(1)), endOfOct31), triggers.map { it.triggerAt })
+        val morning = Duration.ofHours(9)
+        assertEquals(listOf(oct31.minus(Duration.ofDays(1)).plus(morning), endOfOct31.plus(morning)), triggers.map { it.triggerAt })
         assertTrue(triggers.all { it.resetAt == oct31 })
-        // Reconciling during Oct 31 keeps the notice for the end of the day.
+        // Reconciling during Oct 31, or in the night after it, keeps the notice for the morning.
         val during = ReminderPolicy.desiredTriggers(rule(leads = defaultLeads), museWeekly(), ResetCadence.UNKNOWN, Instant.parse("2026-10-31T20:00:00Z"), la)
         assertEquals(listOf("demeter:acct1:win1:${oct31.epochSecond}:0"), during.map { it.logicalId })
-        assertEquals(endOfOct31, during.single().triggerAt)
-        // Quiet hours hold it to the morning after, still within twelve hours of the day's end.
-        val quiet = rule(leads = defaultLeads, quietStart = 22 * 60, quietEnd = 7 * 60)
+        assertEquals(endOfOct31.plus(morning), during.single().triggerAt)
+        val night = ReminderPolicy.desiredTriggers(rule(leads = defaultLeads), museWeekly(), ResetCadence.UNKNOWN, Instant.parse("2026-11-01T09:00:00Z"), la)
+        assertEquals(endOfOct31.plus(morning), night.single().triggerAt)
+        // Longer quiet hours hold it further, still within twelve hours of the day's end.
+        val quiet = rule(leads = defaultLeads, quietStart = 22 * 60, quietEnd = 10 * 60)
         val held = ReminderPolicy.desiredTriggers(quiet, museWeekly(), ResetCadence.UNKNOWN, Instant.parse("2026-11-01T09:00:00Z"), la)
-        assertEquals(listOf(Instant.parse("2026-11-01T15:00:00Z")), held.map { it.triggerAt }) // 07:00 PST
-        assertEquals(endOfOct31, held.single().shiftedFrom)
+        assertEquals(listOf(Instant.parse("2026-11-01T18:00:00Z")), held.map { it.triggerAt }) // 10:00 PST
+        // Warnings of a few hours have no better time than the one they count to.
+        val hours = ReminderPolicy.desiredTriggers(rule(leads = listOf(120)), museWeekly(), ResetCadence.UNKNOWN, Instant.parse("2026-10-28T19:00:00Z"), la)
+        assertEquals(oct31.minus(Duration.ofHours(2)), hours.single().triggerAt)
     }
 
     @Test
@@ -469,7 +474,7 @@ class ReminderPolicyTest {
         val nov7 = Instant.parse("2026-11-07T08:00:00Z") // 00:00 PST
         val nov2 = Instant.parse("2026-11-02T12:00:00Z")
         val triggers = ReminderPolicy.desiredTriggers(rule(leads = defaultLeads), museWeekly(), learned, nov2, la)
-        assertEquals(listOf(Instant.parse("2026-11-06T08:00:00Z"), Instant.parse("2026-11-08T08:00:00Z")), triggers.map { it.triggerAt })
+        assertEquals(listOf(Instant.parse("2026-11-06T17:00:00Z"), Instant.parse("2026-11-08T17:00:00Z")), triggers.map { it.triggerAt }) // 9 AM PST
         assertTrue(triggers.all { it.resetAt == nov7 })
         // Both deliver as planned: the warning for the projected cycle, the notice once Nov 7 is over.
         val warning = ReminderPolicy.evaluateAtDelivery(rule(), museWeekly(), learned, nov7, 24 * 60, triggers[0].triggerAt, la)

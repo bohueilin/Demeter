@@ -132,7 +132,7 @@ class ScreenImporterTest {
         // Two days out is fine for a weekly window but impossible for a 5-hour one: a misread.
         val misread = Screens.codex.map { if (it.text == "Resets 3:50 PM") line("Resets Dec 2, 2026 3:50 PM", 190, 470) else it }
         assertEquals(
-            "The reset for 5 hour usage limit is further off than a session window allows.",
+            "The reset date for 5 hour usage limit looks too far away to be right.",
             reasonFor(misread, "2026-11-30T14:00:00Z"),
         )
     }
@@ -142,7 +142,7 @@ class ScreenImporterTest {
         // A Codex tab left open: at 4:00 PM it still says "Resets 3:50 PM". A time alone rolls to
         // tomorrow, almost a day off for a 5-hour window, so its 62% is last cycle's figure.
         assertEquals(
-            "The reset for 5 hour usage limit is further off than a session window allows.",
+            "The reset date for 5 hour usage limit looks too far away to be right.",
             reasonFor(Screens.codex, "2026-11-30T16:00:00Z"),
         )
         // The same page while its reset is still ahead applies on its own.
@@ -157,14 +157,14 @@ class ScreenImporterTest {
         assertNull(c.provider)
         assertEquals(LOW, c.confidence)
         assertEquals(40, c.windows.single().usedPercent)
-        assertEquals("Couldn't tell which app this usage screen is from.", c.needsReviewBecause)
+        assertEquals("Couldn't tell which tool this is from.", c.needsReviewBecause)
     }
 
     @Test
     fun weakEvidenceGoesToReviewWithTheBestGuess() {
         val c = analyze(Screens.unbrandedWeekly + line("Claude", 200, 150), "2026-07-13T18:00:00Z")!!
         assertEquals(Provider.ANTHROPIC, c.provider)
-        assertEquals("This looks like Claude, but not clearly enough to apply on its own.", c.needsReviewBecause)
+        assertEquals("This looks like Claude, but Demeter isn't sure.", c.needsReviewBecause)
     }
 
     @Test
@@ -175,7 +175,7 @@ class ScreenImporterTest {
             line("84% used", 780, 1000),
             line("Resets in 58 min", 160, 1080),
         )
-        assertEquals("Couldn't read any usage rows on this screen.", reasonFor(farFromAnyLabel, "2026-07-13T18:00:00Z"))
+        assertEquals("Couldn't read any limits in this picture.", reasonFor(farFromAnyLabel, "2026-07-13T18:00:00Z"))
     }
 
     @Test
@@ -186,7 +186,7 @@ class ScreenImporterTest {
             line("Resets Friday at 3:00 PM", 260, 880),
         )
         assertEquals(
-            "Two rows are both called Weekly limit.",
+            "Two limits are both called Weekly limit.",
             reasonFor(twoWeeklyRows, "2026-11-30T17:00:00Z", ZoneId.of("America/New_York")),
         )
     }
@@ -241,7 +241,7 @@ class ScreenImporterTest {
     fun resetTooFarForTheWindowGoesToReview() {
         // A weekly limit cannot reset 26 days out: the date was misread.
         assertEquals(
-            "The reset for Weekly limit is further off than a weekly window allows.",
+            "The reset date for Weekly limit looks too far away to be right.",
             reasonFor(Screens.gemini, "2026-06-30T10:00:00Z"),
         )
     }
@@ -249,7 +249,7 @@ class ScreenImporterTest {
     @Test
     fun anotherAppListingClaudeModelsGoesToReview() {
         assertEquals(
-            "This looks like Claude, but not clearly enough to apply on its own.",
+            "This looks like Claude, but Demeter isn't sure.",
             reasonFor(Screens.resellerUsage, "2026-11-30T17:00:00Z"),
         )
     }
@@ -258,7 +258,7 @@ class ScreenImporterTest {
     fun aSentenceInAChatGoesToReview() {
         // The reason is stored while the screenshot waits, so it never quotes the sentence.
         assertEquals(
-            "A row label looked like a sentence or a number, not a usage row.",
+            "Some of the text didn't read like a limit.",
             reasonFor(Screens.claudeChat, "2026-11-30T17:00:00Z"),
         )
     }
@@ -277,10 +277,26 @@ class ScreenImporterTest {
     }
 
     @Test
+    fun claudesWebPageDatesItselfInItsOwnWords() {
+        val capturedAt = Instant.parse("2026-07-13T18:00:00Z")
+        fun observed(age: String) = ScreenImporter.analyze(Screens.claude + line(age, 200, 1100), capturedAt, utc).also {
+            assertAutomatic(Provider.ANTHROPIC, it)
+        }!!.observedAt
+        assertEquals(capturedAt, observed("Last updated: just now"))
+        assertEquals(capturedAt, observed("Last updated: less than a minute ago"))
+        assertEquals(capturedAt.minus(Duration.ofMinutes(4)), observed("Last updated: 4 minutes ago"))
+        assertEquals(capturedAt, observed("Last updated just now")) // OCR lost the colon
+        // An hour later its "Resets in 58 min" has passed, so a person should look.
+        val hourOld = ScreenImporter.analyze(Screens.claude + line("Last updated: about 1 hour ago", 200, 1100), capturedAt, utc)!!
+        assertEquals(capturedAt.minus(Duration.ofHours(1)), hourOld.observedAt)
+        assertEquals("The reset time for Current session had already passed when this screenshot was taken.", hourOld.needsReviewBecause)
+    }
+
+    @Test
     fun anUnreadableScreenAgeGoesToReview() {
         val vague = Screens.gemini.map { if (it.text == "Updated just now") line("Updated yesterday", 180, 520) else it }
         assertEquals(
-            "Couldn't tell how long ago this screen was updated.",
+            "Couldn't tell how old these numbers are.",
             reasonFor(vague, "2026-07-20T10:03:00Z"),
         )
     }

@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- What the widget picker and the "Add widget" dialog show before the widget exists: the
-     real layout with two sample rows filled in (a fresh figure and a passed reset), so the
-     preview says what the widget does instead of being an empty card. -->
+<!-- What the widget picker and the "Add widget" dialog show before the widget exists: the real
+     layout with two example rows. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -11,11 +10,14 @@
     android:paddingVertical="12dp">
 
     <TextView
-        android:layout_width="match_parent"
+        android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="Demeter"
-        android:textColor="@color/widget_accent"
-        android:textSize="12sp"
+        android:background="@drawable/widget_next_background"
+        android:paddingHorizontal="10dp"
+        android:paddingVertical="2dp"
+        android:text="Use Claude next"
+        android:textColor="#FFFFFF"
+        android:textSize="14sp"
         android:textStyle="bold" />
 
     <LinearLayout
@@ -23,6 +25,15 @@
         android:layout_height="wrap_content"
         android:orientation="horizontal"
         android:paddingTop="6dp">
+        <ImageView
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:layout_gravity="center_vertical"
+            android:layout_marginEnd="10dp"
+            android:background="@drawable/widget_logo_background"
+            android:contentDescription="@null"
+            android:padding="4dp"
+            android:src="@drawable/ic_provider_anthropic" />
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
@@ -32,7 +43,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:maxLines="1"
-                android:text="Work"
+                android:text="Claude"
                 android:textColor="@color/widget_text"
                 android:textSize="14sp"
                 android:textStyle="bold" />
@@ -41,7 +52,7 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="Resets Thu 11:00 AM"
+                android:text="Resets Sat 1:31 PM"
                 android:textColor="@color/widget_text_secondary"
                 android:textSize="12sp" />
         </LinearLayout>
@@ -54,14 +65,14 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="42% left"
+                android:text="72% left"
                 android:textColor="@color/widget_text"
                 android:textSize="16sp"
                 android:textStyle="bold" />
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="as of 9:14 AM"
+                android:text="checked 9:14 AM"
                 android:textColor="@color/widget_text_secondary"
                 android:textSize="12sp" />
         </LinearLayout>
@@ -72,6 +83,15 @@
         android:layout_height="wrap_content"
         android:orientation="horizontal"
         android:paddingTop="6dp">
+        <ImageView
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:layout_gravity="center_vertical"
+            android:layout_marginEnd="10dp"
+            android:background="@drawable/widget_logo_background"
+            android:contentDescription="@null"
+            android:padding="4dp"
+            android:src="@drawable/ic_provider_openai" />
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
@@ -81,7 +101,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:maxLines="1"
-                android:text="Personal"
+                android:text="ChatGPT"
                 android:textColor="@color/widget_text"
                 android:textSize="14sp"
                 android:textStyle="bold" />
@@ -90,7 +110,7 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:maxLines="1"
-                android:text="Reset passed · check usage"
+                android:text="Resets Nov 24"
                 android:textColor="@color/widget_text_secondary"
                 android:textSize="12sp" />
         </LinearLayout>
@@ -103,14 +123,14 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Reset"
+                android:text="55% left"
                 android:textColor="@color/widget_text"
                 android:textSize="16sp"
                 android:textStyle="bold" />
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="as of Nov 24"
+                android:text="checked 9:14 AM"
                 android:textColor="@color/widget_text_secondary"
                 android:textSize="12sp" />
         </LinearLayout>

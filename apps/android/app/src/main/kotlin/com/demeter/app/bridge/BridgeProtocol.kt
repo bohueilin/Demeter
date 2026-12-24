@@ -128,47 +128,46 @@ object BridgeProtocol {
     /** Applies the protocol's acceptance rules in order; a rejection changes nothing. */
     fun open(envelopeJson: String, pinned: List<PinnedBridge>, now: Instant): OpenResult {
         val envelope = parseObject(envelopeJson)
-            ?: return rejected("malformed", "The bridge file could not be read as a snapshot.")
+            ?: return rejected("malformed", "The file couldn't be read.")
         if (envelope.opt("format") != ENVELOPE_FORMAT) {
-            return rejected("unsupported_format", "The bridge file is in a format this version of Demeter does not understand.")
+            return rejected("unsupported_format", "This version of Demeter can't read the file. Update Demeter or the Mac helper.")
         }
         val keyId = envelope.opt("key_id") as? String
         // Several pairings can share a key (a copied pairing file, or a bridge set up again with
         // its key kept). The key verifies the signature; the signed bridge_id then picks the pairing.
         val sameKey = pinned.filter { it.keyId == keyId }
         val key = sameKey.firstOrNull()
-            ?: return rejected("unknown_key", "The snapshot was signed by a Mac that is not paired with Demeter.")
+            ?: return rejected("unknown_key", "It was signed by a Mac that isn't paired with this phone.")
 
         val payloadBytes = decodeBase64(envelope.opt("payload"))
         val signature = decodeBase64(envelope.opt("sig"))
         if (payloadBytes == null || signature == null ||
             !verifies(key.publicKeyB64, payloadBytes, signature)
         ) {
-            return rejected("bad_signature", "The snapshot's signature does not match the paired Mac's key, so it was ignored.")
+            return rejected("bad_signature", "Its signature doesn't match your paired Mac.")
         }
 
         val payload = parseObject(String(payloadBytes, Charsets.UTF_8))
-            ?: return rejected("malformed", "The signed snapshot could not be read.")
+            ?: return rejected("malformed", "The file couldn't be read.")
         val version = whole(payload.opt("v"))
         if (version != 1L) {
-            return rejected("unsupported_version", "The snapshot uses protocol version ${version ?: "unknown"}, which this version of Demeter does not understand.")
+            return rejected("unsupported_version", "This version of Demeter can't read the file (version ${version ?: "unknown"}).")
         }
         val bridge = sameKey.firstOrNull { it.bridgeId == payload.opt("bridge_id") }
             ?: return rejected(
                 "bridge_mismatch",
-                "The snapshot names a different bridge than the Mac paired with this key. " +
-                    "If you set the bridge up again on that Mac, unpair it here and pair again.",
+                "The Mac helper was set up again. Unpair your Mac here, then pair it again.",
             )
         val seq = whole(payload.opt("seq"))
         val issuedAt = epoch(payload.opt("issued_at"))
         if (seq == null || issuedAt == null) {
-            return rejected("malformed", "The snapshot is missing its sequence number or issue time.")
+            return rejected("malformed", "The file is incomplete.")
         }
         if (seq <= bridge.lastSeq) {
-            return rejected("replay", "Snapshot #$seq is not newer than #${bridge.lastSeq}, the last one accepted from this Mac.")
+            return rejected("replay", "It isn't newer than the last one.")
         }
         if (issuedAt > now.plus(MAX_CLOCK_AHEAD)) {
-            return rejected("future_issued_at", "The snapshot is dated more than 24 hours ahead; check the Mac's clock.")
+            return rejected("future_issued_at", "It is dated in the future. Check your Mac's clock.")
         }
 
         val windows = items(payload.opt("windows")).mapNotNull(::parseWindow).distinctBy { it.windowKey }

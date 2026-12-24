@@ -13,11 +13,14 @@ import android.widget.RemoteViews
 import com.demeter.app.DemeterApp
 import com.demeter.app.MainActivity
 import com.demeter.app.R
+import com.demeter.app.ui.screens.blockedBy
 import com.demeter.app.ui.screens.byUrgency
+import com.demeter.app.ui.screens.isUsedUp
 import com.demeter.app.ui.screens.leadWindow
-import com.demeter.app.ui.screens.noResetNote
-import com.demeter.domain.model.CapacityState
-import com.demeter.domain.model.MonitoredAccount
+import com.demeter.app.ui.screens.nextToUse
+import com.demeter.app.ui.screens.percentLeft
+import com.demeter.app.ui.screens.providerLogoRes
+import com.demeter.app.ui.screens.resetLine
 import com.demeter.domain.model.UsageWindow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -27,6 +30,7 @@ import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 class UsageWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
@@ -40,20 +44,19 @@ class UsageWidgetProvider : AppWidgetProvider() {
 }
 
 /**
- * Home-screen summary: one row per account with what remains and when it resets, the
- * accounts most in need of a look first, as many as the widget's height holds. Every time
- * on it is absolute ("Resets Tue 11:00 AM", "as of 9:14 AM"), so the widget stays true
- * between refreshes instead of showing a countdown that silently goes stale.
+ * The home-screen widget: which tool to use next, then one row per tool with what is left and
+ * when it resets, in the same order as Today, as many as its height holds. Every time on it is
+ * absolute ("Resets Tue 11:00 AM", "checked 9:14 AM"), so it stays true between refreshes.
  */
 object UsageWidget {
 
-    /** One account's row. [age] sits under [value] so the figure never shows without it. */
+    /** One tool's row. [age] sits under [value] so the figure never shows without it. */
     internal data class RowText(val value: String, val reset: String, val age: String)
 
-    private val TIME = DateTimeFormatter.ofPattern("h:mm a")
-    private val DAY = DateTimeFormatter.ofPattern("EEE")
-    private val DAY_TIME = DateTimeFormatter.ofPattern("EEE h:mm a")
-    private val DATE = DateTimeFormatter.ofPattern("MMM d")
+    private val TIME = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)
+    private val DAY = DateTimeFormatter.ofPattern("EEE", Locale.ENGLISH)
+    private val DAY_TIME = DateTimeFormatter.ofPattern("EEE h:mm a", Locale.ENGLISH)
+    private val DATE = DateTimeFormatter.ofPattern("MMM d", Locale.ENGLISH)
 
     /** The declared minHeight, for launchers that haven't reported a size yet. */
     private const val DEFAULT_HEIGHT_DP = 110
@@ -83,9 +86,11 @@ object UsageWidget {
         val repo = app.container.repository
         val now = Instant.now()
         val zone = ZoneId.systemDefault()
-        val windows = repo.windowStatesOnce().map { it.at(now) }.groupBy { it.accountId }
-        val accounts = byUrgency(repo.accounts().first(), windows, now)
-        val headline = accounts.associate { it.id to leadWindow(windows[it.id].orEmpty(), now, ZoneId.systemDefault()) }
+        val limits = repo.windowStatesOnce().map { it.at(now) }.groupBy { it.accountId }
+        val accounts = byUrgency(repo.accounts().first(), limits, now)
+        val next = nextToUse(accounts, limits, now)
+        val headline = accounts.associate { it.id to leadWindow(limits[it.id].orEmpty(), now) }
+        val waiting = accounts.associate { it.id to blockedBy(limits[it.id].orEmpty(), now) }
         val open = PendingIntent.getActivity(
             app,
             0,
@@ -93,23 +98,31 @@ object UsageWidget {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
-        fun views(heightDp: Int): RemoteViews {
-            val fit = fit(heightDp, app.resources.configuration.fontScale, accounts.size)
+        fun views(widthDp: Int, heightDp: Int): RemoteViews {
+            val fit = fit(widthDp, heightDp, app.resources.configuration.fontScale, accounts.size)
             val views = RemoteViews(app.packageName, R.layout.widget_usage)
             views.setViewVisibility(R.id.w_empty, if (accounts.isEmpty()) View.VISIBLE else View.GONE)
+            views.setViewVisibility(R.id.w_title, if (next == null) View.VISIBLE else View.GONE)
+            views.setViewVisibility(R.id.w_next, if (next == null) View.GONE else View.VISIBLE)
+            views.setTextViewText(R.id.w_next, "Use ${next?.nickname} next")
             // The host may re-apply onto the existing views, so clear the previous rows first.
             views.removeAllViews(R.id.w_rows)
             accounts.take(fit.rows).forEach { account ->
-                val text = describe(account, headline[account.id], now, zone)
+                val text = describe(headline[account.id], waiting[account.id], now, zone)
                 val row = if (fit.compact) {
                     RemoteViews(app.packageName, R.layout.widget_usage_row_compact).apply {
                         setTextViewText(R.id.w_value, compactText(text))
                     }
                 } else {
                     RemoteViews(app.packageName, R.layout.widget_usage_row).apply {
+                        setImageViewResource(R.id.w_logo, providerLogoRes(account.provider))
                         setTextViewText(R.id.w_value, text.value)
                         setTextViewText(R.id.w_reset, text.reset)
                         setTextViewText(R.id.w_age, text.age)
+                        if (!fit.logo) {
+                            setViewVisibility(R.id.w_logo, View.GONE)
+                            setInt(R.id.w_reset, "setMaxLines", 2)
+                        }
                     }
                 }
                 row.setTextViewText(R.id.w_name, account.nickname)
@@ -130,16 +143,22 @@ object UsageWidget {
                 options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT),
                 options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT),
             )
-            manager.updateAppWidget(id, RemoteViews(views(sizes.landscapeDp), views(sizes.portraitDp)))
+            manager.updateAppWidget(
+                id,
+                RemoteViews(
+                    views(options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH), sizes.landscapeDp),
+                    views(options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH), sizes.portraitDp),
+                ),
+            )
         }
-        scheduleRedraw(app, ids, nextRedraw(headline.values, now, zone))
+        scheduleRedraw(app, ids, nextRedraw(headline.values + waiting.values, now, zone))
     }
 
     /**
      * When something on the widget next stops being true: the earliest reset still ahead (for
      * a date-only reset, the end of its day), or midnight when an age is a time of day, since
-     * "as of 9:14 AM" would then date yesterday's figure as today's. Every account counts, since
-     * a reset also changes which accounts come first.
+     * "checked 9:14 AM" would then date yesterday's figure as today's. Every tool counts, since a
+     * reset also changes which one comes first.
      */
     internal fun nextRedraw(headlines: Collection<UsageWindow?>, now: Instant, zone: ZoneId): Instant? {
         val midnight = now.atZone(zone).toLocalDate().plusDays(1).atStartOfDay(zone).toInstant()
@@ -149,7 +168,7 @@ object UsageWidget {
             .minOrNull()
     }
 
-    /** Evidence read today is dated by its time alone ("as of 9:14 AM"), which holds only until midnight. */
+    /** Evidence read today is dated by its time alone ("checked 9:14 AM"), which holds only until midnight. */
     private fun agedByTimeOfDay(w: UsageWindow, now: Instant, zone: ZoneId): Boolean =
         w.projection == null && w.observedAt.atZone(zone).toLocalDate() == now.atZone(zone).toLocalDate()
 
@@ -188,26 +207,32 @@ object UsageWidget {
         return Heights(landscape, maxHeightDp.takeIf { it > 0 } ?: landscape)
     }
 
-    /** Sits on the title line beside "Demeter", so it is never the line a short widget cuts off. */
+    /** Sits on the title line, so it is never the line a short widget cuts off. */
     internal fun moreLabel(hidden: Int) = "+$hidden more"
 
-    /** How many account rows to show, and whether they are the one-line [compact] form. */
-    internal data class Fit(val rows: Int, val compact: Boolean)
+    /** How many rows to show, whether they are the one-line [compact] form, and if a [logo] fits in the full ones. */
+    internal data class Fit(val rows: Int, val compact: Boolean, val logo: Boolean)
 
     /**
-     * How many full account rows fit in [heightDp] without clipping; "+N more" shares the
+     * How many full rows fit in [heightDp] without clipping; "+N more" shares the
      * title line, so it needs no room of its own. When not even one full row fits (a short
      * widget at a large font scale), the age under the figure would be the part cut off, so
-     * the top account gets a one-line row instead (see [compactText]). Two one-line rows are
+     * the top tool gets a one-line row instead (see [compactText]). Two one-line rows are
      * taller than one full row, so there is only ever one. Heights follow widget_usage*.xml:
      * a text line takes about 1.33 × its sp size.
+     *
+     * "Resets Sat 10:59 AM" beside "checked 10:59 AM" is about 210dp of text. In a narrow widget,
+     * or in large text, the logo makes way for it, and narrower still the reset takes two lines.
      */
-    internal fun fit(heightDp: Int, fontScale: Float, accounts: Int): Fit {
+    internal fun fit(widthDp: Int, heightDp: Int, fontScale: Float, accounts: Int): Fit {
         val line = 1.33f * fontScale
-        val space = heightDp - (24 + 12 * line) // 12dp padding top and bottom, then the title line
-        val row = 6 + (16 + 12) * line // value over age: the taller side of a row
+        val logo = widthDp >= 82 + 210 * fontScale
+        val space = heightDp - (24 + 4 + 14 * line) // 12dp padding top and bottom, then the red tag
+        // The logo, or what is taller: value over age, or the name over a two-line reset.
+        val oneLineReset = widthDp >= 40 + 210 * fontScale
+        val row = 6 + maxOf(32f, (if (oneLineReset) 16 + 12 else 14 + 2 * 12) * line)
         val rows = (space / row).toInt().coerceIn(0, accounts)
-        return if (rows == 0 && accounts > 0) Fit(1, compact = true) else Fit(rows, compact = false)
+        return if (rows == 0 && accounts > 0) Fit(1, compact = true, logo = false) else Fit(rows, compact = false, logo)
     }
 
     /**
@@ -219,40 +244,36 @@ object UsageWidget {
     internal fun compactText(row: RowText): String =
         if (row.age.isEmpty()) row.value else "${row.age} · ${row.value.replace(' ', '\u00A0')}"
 
-    internal fun describe(account: MonitoredAccount, w: UsageWindow?, now: Instant, zone: ZoneId): RowText {
-        if (w == null) return RowText("—", "${account.provider.displayLabel} · no usage recorded yet", "")
-        val reset = w.resetAt
-        // Expired, with nothing current to show instead: no old figure, date or age. Same rule as
-        // the app: a reset the screen gave only as a day has passed once that day ends.
-        if (w.resetHasPassed(now, zone)) return RowText("—", "Needs a new reading", "")
-        val cap = w.capacity
-        val value = when {
-            cap is CapacityState.Known -> "${cap.remainingPercent}% left"
-            cap is CapacityState.Exhausted -> "Used up"
-            w.projection != null -> "New cycle"
-            else -> "—"
-        }
-        val resetPart = when {
-            reset == null -> noResetNote(w)
-            else -> {
-                val local = reset.atZone(zone)
-                // A screen that gave only a date is stored as local midnight; by the same
-                // rule as TimeFormat.resetLabel, show the day alone rather than a made-up 12:00 AM.
-                val dateOnly = !w.resetTimeShown || (local.hour == 0 && local.minute == 0)
-                val soon = Duration.between(now, reset) < Duration.ofDays(6)
-                "Resets " + when {
-                    soon && dateOnly -> DAY.format(local)
-                    soon -> DAY_TIME.format(local)
-                    else -> DATE.format(local)
-                }
-            }
-        }
+    /** @param waiting the used-up 5-hour limit that keeps the tool from being used now, if any. */
+    internal fun describe(w: UsageWindow?, waiting: UsageWindow?, now: Instant, zone: ZoneId): RowText {
+        if (w == null) return RowText("—", "No numbers yet", "")
+        // Reset since, so nothing on record is true any more: no old figure, date or age.
+        if (w.projection != null || w.resetHasPassed(now, zone)) return RowText("—", "Needs a new number", "")
+        val percent = percentLeft(w)
         val observed = w.observedAt.atZone(zone)
-        val age = when {
-            w.projection != null -> "projected"
-            agedByTimeOfDay(w, now, zone) -> "as of " + TIME.format(observed)
-            else -> "as of " + DATE.format(observed)
+        return RowText(
+            value = when (percent) {
+                null -> "—"
+                0 -> "Used up"
+                else -> "$percent% left"
+            },
+            reset = when {
+                waiting != null && !isUsedUp(w) ->
+                    "Paused until " + if (waiting.resetTimeShown) TIME.format(waiting.resetAt!!.atZone(zone)) else day(waiting, now, zone)
+                w.resetAt == null -> resetLine(w, now, zone)
+                else -> (if (isUsedUp(w)) "Back " else "Resets ") + day(w, now, zone)
+            },
+            age = "checked " + (if (agedByTimeOfDay(w, now, zone)) TIME else DATE).format(observed),
+        )
+    }
+
+    /** "Tue 11:00 AM", "Tue" when the screen gave only a day, or "Nov 24" for a week or more ahead. */
+    private fun day(w: UsageWindow, now: Instant, zone: ZoneId): String {
+        val local = w.resetAt!!.atZone(zone)
+        return when {
+            Duration.between(now, w.resetAt) >= Duration.ofDays(6) -> DATE.format(local)
+            w.resetTimeShown -> DAY_TIME.format(local)
+            else -> DAY.format(local)
         }
-        return RowText(value, resetPart, age)
     }
 }

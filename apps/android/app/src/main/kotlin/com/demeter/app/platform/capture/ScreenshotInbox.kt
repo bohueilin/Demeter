@@ -6,12 +6,14 @@ import androidx.room.withTransaction
 import com.demeter.app.DemeterApp
 import com.demeter.app.data.DemeterDb
 import com.demeter.app.data.ImportCodec
+import com.demeter.app.data.ImportRecordEntity
 import com.demeter.app.data.InboxLedgerEntity
 import com.demeter.app.data.PendingImportEntity
 import com.demeter.app.data.ScreenImporter
 import com.demeter.app.platform.NotificationHelper
 import com.demeter.app.platform.OcrReader
 import com.demeter.domain.model.ConfirmationState
+import com.demeter.domain.model.MonitoredAccount
 import com.demeter.domain.model.SourceType
 import kotlinx.coroutines.flow.first
 import java.security.KeyStore
@@ -49,11 +51,11 @@ object ScreenshotInbox {
         val grantLost: Boolean = false,
     ) {
         fun describe(): String? = when {
-            grantLost -> "Screenshot folder access was lost"
+            grantLost -> "Demeter can no longer read your Screenshots folder"
             imported == 0 && queued == 0 -> null
             else -> listOfNotNull(
-                imported.takeIf { it > 0 }?.let { "$it screenshot${if (it == 1) "" else "s"} imported" },
-                queued.takeIf { it > 0 }?.let { "$it waiting for review" },
+                imported.takeIf { it > 0 }?.let { "$it screenshot${if (it == 1) "" else "s"} read" },
+                queued.takeIf { it > 0 }?.let { "$it need${if (it == 1) "s" else ""} a look" },
             ).joinToString(", ")
         }
     }
@@ -156,6 +158,80 @@ object ScreenshotInbox {
         runCatching { KeyStore.getInstance(KEYSTORE).apply { load(null) }.deleteEntry(LEDGER_KEY_ALIAS) }
     }
 
+    // ---- one screenshot ----
+
+    /** What became of one usage screenshot. */
+    internal sealed interface Handled {
+        data class Saved(val account: MonitoredAccount, val record: ImportRecordEntity, val isNew: Boolean) : Handled
+
+        /** Every limit on it already had these numbers or newer ones. */
+        data object UpToDate : Handled
+        data class NeedsReview(val pendingId: String) : Handled
+        data object NotUsage : Handled
+    }
+
+    /**
+     * Saves a reading Demeter is sure about; with any doubt, leaves it in Review with the reason.
+     * The watched folder and pictures the person picks both come through here, so both follow the
+     * same rules. [doubt] is the caller's own reason to ask first. For a picked picture,
+     * [accountId] is the account it was picked for, and [addMissing] lets it add its tool.
+     */
+    internal suspend fun handle(
+        app: DemeterApp,
+        analysis: ScreenImporter.Candidate,
+        doubt: String?,
+        accountId: String? = null,
+        addMissing: Boolean = false,
+    ): Handled {
+        val repo = app.container.repository
+        val provider = analysis.provider
+        val matching = repo.accounts().first().filter { it.provider == provider }
+        val account = matching.firstOrNull { it.id == accountId } ?: matching.singleOrNull()
+        val isNew = addMissing && matching.isEmpty()
+        val reviewReason = analysis.needsReviewBecause ?: doubt ?: when {
+            provider == null -> "Couldn't tell which tool this is from."
+            account != null || isNew -> null
+            matching.isEmpty() -> "${provider.displayLabel} isn't on your list yet. Add it with these numbers?"
+            else -> "You have more than one ${provider.displayLabel} account. Which one is this?"
+        }
+
+        if (reviewReason == null && provider != null) {
+            val target = account?.id ?: repo.addAccount(provider, provider.displayLabel)
+            val record = repo.applyImport(
+                accountId = target,
+                windows = analysis.windows,
+                // The screen's own "Updated 40 min ago" dates the numbers, not the capture.
+                capturedAt = analysis.observedAt,
+                source = SourceType.SCREENSHOT,
+                confirmation = ConfirmationState.UNREVIEWED,
+            ) ?: return Handled.UpToDate
+            // Read again: saving real numbers renames an example account.
+            return Handled.Saved(repo.accounts().first().first { it.id == target }, record, isNew)
+        }
+
+        val windows = ScreenImporter.forReview(analysis.windows)
+        // Nothing a person could save and no tool to name: like any other picture.
+        if (windows.isEmpty() && provider == null) return Handled.NotUsage
+        val json = ImportCodec.encode(windows)
+        val readAt = analysis.observedAt.epochSecond
+        // Named after its content, so the same picture read twice waits in Review once.
+        val pendingId = UUID.nameUUIDFromBytes("$provider/$readAt/$json".toByteArray()).toString()
+        repo.queueForReview(
+            PendingImportEntity(
+                id = pendingId,
+                createdAtEpochSec = Instant.now().epochSecond,
+                source = SourceType.SCREENSHOT.name,
+                provider = provider?.name,
+                capturedAtEpochSec = readAt,
+                windowsJson = json,
+                reason = reviewReason.orEmpty(),
+            ),
+        )
+        return Handled.NeedsReview(pendingId)
+    }
+
+    internal const val CHANGED_LATER = "This picture was changed after it was taken, so its numbers may be old."
+
     // ---- one pass ----
 
     suspend fun scan(app: DemeterApp, settings: CaptureSettings): Result {
@@ -163,7 +239,6 @@ object ScreenshotInbox {
         if (!FolderGrants.isGranted(app, tree)) return Result(grantLost = true)
         val children = FolderGrants.list(app, tree) ?: return Result(grantLost = true)
 
-        val repo = app.container.repository
         val db = app.container.db
         val inbox = db.inboxDao()
         // Once, on a listing with files in it: an empty one may be storage not yet mounted,
@@ -227,60 +302,31 @@ object ScreenshotInbox {
                 continue
             }
 
-            val provider = analysis.provider
-            val matching = repo.accounts().first().filter { it.provider == provider }
-            val reviewReason = analysis.needsReviewBecause ?: when {
-                capture.changedLater -> "This screenshot was saved again after it was taken, so Demeter won't apply it on its own."
-                provider == null -> "Couldn't tell which app this usage screen is from."
-                matching.isEmpty() -> "You don't track a ${provider.displayLabel} account yet."
-                matching.size > 1 -> "You track more than one ${provider.displayLabel} account — which one is this?"
-                !settings.autoApply -> "Automatic updates are off, so each screenshot waits here for you."
+            val doubt = when {
+                capture.changedLater -> CHANGED_LATER
+                !settings.autoApply -> "You asked to check each screenshot before it is saved."
                 else -> null
             }
-
-            if (reviewReason == null) {
-                val account = matching.single()
-                // Evidence and its ledger row land together: a pass stopped in between would
-                // otherwise import the same screenshot again on the next one.
-                val record = db.withTransaction {
-                    repo.applyImport(
-                        accountId = account.id,
-                        windows = analysis.windows,
-                        // The screen's own "Updated 40 min ago" dates the numbers, not the capture.
-                        capturedAt = analysis.observedAt,
-                        source = SourceType.SCREENSHOT,
-                        confirmation = ConfirmationState.UNREVIEWED,
-                    ).also { record ->
-                        // UP_TO_DATE: every window already had newer evidence; nothing to change.
-                        inbox.upsertLedger(if (record != null) ledger("IMPORTED", record.importId) else ledger("UP_TO_DATE"))
-                    }
-                }
-                if (record != null) {
-                    imported++
-                    NotificationHelper.postImported(app, record.importId, account.nickname, account.provider, record.summary, analysis.observedAt)
-                }
-            } else {
-                val windows = ScreenImporter.forReview(analysis.windows)
-                if (windows.isEmpty() && provider == null) {
-                    // Nothing a person could apply and no app to name: like any other screenshot.
-                    inbox.upsertLedger(ledger("NOT_USAGE"))
-                    continue
-                }
-                val pendingId = UUID.randomUUID().toString()
-                db.withTransaction {
-                    repo.queueForReview(
-                        PendingImportEntity(
-                            id = pendingId,
-                            createdAtEpochSec = Instant.now().epochSecond,
-                            source = SourceType.SCREENSHOT.name,
-                            provider = provider?.name,
-                            capturedAtEpochSec = analysis.observedAt.epochSecond,
-                            windowsJson = ImportCodec.encode(windows),
-                            reason = reviewReason,
-                        ),
+            // The numbers and their ledger row land together: a pass stopped in between would
+            // otherwise save the same screenshot again on the next one.
+            val handled = db.withTransaction {
+                handle(app, analysis, doubt).also {
+                    inbox.upsertLedger(
+                        when (it) {
+                            is Handled.Saved -> ledger("IMPORTED", it.record.importId)
+                            is Handled.NeedsReview -> ledger("NEEDS_REVIEW", it.pendingId)
+                            Handled.UpToDate -> ledger("UP_TO_DATE")
+                            Handled.NotUsage -> ledger("NOT_USAGE")
+                        },
                     )
-                    inbox.upsertLedger(ledger("NEEDS_REVIEW", pendingId))
                 }
+            }
+            if (handled is Handled.Saved) {
+                imported++
+                NotificationHelper.postImported(
+                    app, handled.record.importId, handled.account.nickname, handled.record.summary, analysis.observedAt,
+                )
+            } else if (handled is Handled.NeedsReview) {
                 queued++
             }
         }

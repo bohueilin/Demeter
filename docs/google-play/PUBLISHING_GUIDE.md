@@ -1,6 +1,6 @@
 # Publishing Demeter on Google Play
 
-Written 2026-12-23 for v2.2.3. Plan on about four weeks, most of it Google's 14-day test.
+Updated 2026-12-24 for v2.3.0. Plan on about four weeks, most of it Google's 14-day test.
 Google's rules change: when this guide and Play Console disagree, follow Play Console.
 
 ## 1. Open a developer account
@@ -31,7 +31,6 @@ Both files are ignored by git. **Back up `upload.jks` and the password in a pass
 - [ ] Decide on provider logos. Plain lettered badges are the safer choice for a public app.
 - [ ] Decide on the Perplexity rule: it is always last and unranked for everyone (`isRanked` in `Common.kt`).
 - [ ] Walk through the release build on a phone (`docs/RELEASE_CHECKLIST.md`, step 3.4).
-- [ ] Take new screenshots with sample accounts, not your own, and make a 1024x500 feature graphic.
 
 ## 4. Build the file Google wants
 
@@ -42,7 +41,7 @@ cd ~/Documents/GitHub/Demeter/apps/android && JAVA_HOME=/opt/homebrew/opt/openjd
 Result: `app/build/outputs/bundle/release/app-release.aab`. Raise `versionCode` before every upload.
 
 ## 5. Create the app in Play Console
-**Create app**: name *Demeter — AI Usage Monitor*, English (US), App, Free. The package name
+**Create app**: name *Demeter: AI Usage Reminder*, English (US), App, Free. The package name
 `com.demeter.app` becomes permanent with the first upload; if it is taken, change `applicationId`.
 
 ## 6. Fill in "App content"
@@ -56,8 +55,8 @@ Result: `app/build/outputs/bundle/release/app-release.aab`. Raise `versionCode` 
 | Data safety | No data collected, no data shared; details in `DATA_SAFETY_MAPPING.md` |
 
 ## 7. Store listing
-Copy the title and descriptions from `STORE_LISTING.md`. Upload `play_icon_512.png`, the feature
-graphic and at least four phone screenshots. Category: Productivity.
+Copy the title and descriptions from `STORE_LISTING.md`. Upload `play_icon_512.png`, then
+`store/feature_graphic.png` and the six pictures `store/1_…` to `store/6_…`, in order. Category: Productivity.
 
 ## 8. Test
 1. **Internal testing**: upload the `.aab`, accept Play App Signing, add your own email, install

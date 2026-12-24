@@ -160,3 +160,12 @@ Screenshot Inbox, Mac bridge, home-screen widget, and Quick Settings tile. **No 
   Before a Play release, re-read the Photo and Video Permissions and User Data policies and be ready
   to explain the user-initiated folder grant, the in-app disclosure shown before it, and that only
   screenshots taken after enabling are read.
+
+---
+
+## Update (v2.3.0): new names, same answers
+
+Screenshot Inbox is now *Read new screenshots*, Mac bridge is *Mac helper*, and Import is *Update my
+numbers*. **No Data safety answer changes.** Export and Email hand the numbers to an app the person
+picks, and only when they press the button; Play does not count a transfer the user starts, and
+expects, as sharing.

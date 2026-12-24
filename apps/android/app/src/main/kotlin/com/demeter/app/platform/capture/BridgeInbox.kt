@@ -40,7 +40,7 @@ object BridgeInbox {
     private const val ANTIGRAVITY = "antigravity"
 
     /** Starts a pairing's lastStatus when the latest snapshot was refused, so the screen can flag it. */
-    const val IGNORED = "Last snapshot ignored: "
+    const val IGNORED = "Last file ignored: "
 
     /** Unchanged values are re-recorded at most this often, to keep evidence age honest. */
     private val REFRESH_UNCHANGED_AFTER: Duration = Duration.ofMinutes(30)
@@ -52,14 +52,14 @@ object BridgeInbox {
         val grantLost: Boolean = false,
     ) {
         fun describe(): String? = when {
-            grantLost -> "Bridge folder access was lost"
-            rejected != null -> "A snapshot from your Mac was ignored"
-            windowsUpdated > 0 -> "$windowsUpdated window${if (windowsUpdated == 1) "" else "s"} updated from your Mac"
+            grantLost -> "Demeter can no longer read your Mac's folder"
+            rejected != null -> "The last file from your Mac couldn't be used"
+            windowsUpdated > 0 -> "$windowsUpdated limit${if (windowsUpdated == 1) "" else "s"} updated from your Mac"
             else -> null
         }
     }
 
-    /** A window the Mac [bridgeId] reported that Demeter couldn't link on its own; the Automatic capture screen asks. */
+    /** A window the Mac [bridgeId] reported that Demeter couldn't link on its own; the Mac helper page asks. */
     data class Unlinked(
         val windowKey: String,
         val provider: Provider,
@@ -125,7 +125,7 @@ object BridgeInbox {
         )
         // Pairing again means saying where each window goes, the skipped ones included.
         settings.bridgeIgnoredKeys = emptySet()
-        app.container.repository.logEvent(null, null, "bridge_unpaired", "Unpaired from $name. Its windows keep their last values.")
+        app.container.repository.logEvent(null, null, "bridge_unpaired", "Unpaired from $name. Its limits keep their last numbers.")
     }
 
     /**
@@ -178,7 +178,7 @@ object BridgeInbox {
         // The file holds the snapshot accepted last; let that one seq be read again.
         dao.pairingsOnce().maxByOrNull { it.lastIssuedAtEpochSec ?: Long.MIN_VALUE }?.let { dao.rewindSeq(it.bridgeId) }
         app.container.db.inboxDao().clearLedger(SOURCE)
-        val label = questionFor(windowKey, "")?.label ?: "window"
+        val label = questionFor(windowKey, "")?.label ?: "limit"
         app.container.repository.logEvent(null, null, "bridge_tracked", "Your Mac's $label is tracked again.")
     }
 
@@ -249,7 +249,7 @@ object BridgeInbox {
             is OpenResult.Rejected -> {
                 inbox.upsertLedger(ledger("REJECTED"))
                 dao.recordRejected(now.epochSecond, IGNORED + opened.reason)
-                app.container.repository.logEvent(null, null, "bridge_rejected", "A snapshot from your Mac was ignored: ${opened.reason}")
+                app.container.repository.logEvent(null, null, "bridge_rejected", "A file from your Mac was ignored: ${opened.reason}")
                 Result(pairingWaiting = pairingWaiting, rejected = opened.reason)
             }
             is OpenResult.Accepted -> {
@@ -258,8 +258,8 @@ object BridgeInbox {
                 for (dropped in dropDuplicateLinks(dao)) {
                     app.container.repository.logEvent(
                         dropped.accountId, dropped.windowId, "bridge_unlinked",
-                        "Your Mac's ${questionFor(dropped)?.label ?: "window"} no longer updates ${dropped.label}; " +
-                            "another of its windows does.",
+                        "Your Mac's ${questionFor(dropped)?.label ?: "limit"} no longer updates ${dropped.label}; " +
+                            "another of its limits does.",
                     )
                 }
                 // Two windows of one provider and length (Claude's all-models and Fable weeks)
@@ -427,10 +427,10 @@ object BridgeInbox {
         // Antigravity's quota is not the Gemini app's: it never takes over a window it isn't named
         // after, and gets its own instead.
         if (isAntigravity(question.windowKey)) {
-            return LinkTarget(account.id, null, "a new window on ${account.nickname}")
+            return LinkTarget(account.id, null, "a new limit on ${account.nickname}")
         }
         if (ambiguous) return null
-        if (sameKind.isEmpty()) return LinkTarget(account.id, null, "a new window on ${account.nickname}")
+        if (sameKind.isEmpty()) return LinkTarget(account.id, null, "a new limit on ${account.nickname}")
         val only = sameKind.singleOrNull() ?: return null
         return if (only.id in fedByOthers) null else on(only)
     }
@@ -466,7 +466,7 @@ object BridgeInbox {
         val inAccounts = accounts.filter { it.provider == question.provider }.flatMap { account ->
             windows.filter { it.accountId == account.id && it.kind == kind && it.id !in fedByOthers }
                 .map { LinkTarget(account.id, it.id, "${it.label} on ${account.nickname}") } +
-                LinkTarget(account.id, null, "a new window on ${account.nickname}")
+                LinkTarget(account.id, null, "a new limit on ${account.nickname}")
         }
         val newAccount = LinkTarget(null, null, "a new ${question.provider.displayLabel} account")
         return if (canAddAccount) inAccounts + newAccount else inAccounts

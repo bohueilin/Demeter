@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- One account on one line, for a widget too short for widget_usage_row at the current font
+<!-- One tool on one line, for a widget too short for widget_usage_row at the current font
      scale (UsageWidget.fit). The age and the figure share w_value (UsageWidget.compactText), so
      they can't be clipped apart; the reset line is left out. The nickname is sized first and
      w_value gets what is left, so a line too narrow for everything drops the figure, never the

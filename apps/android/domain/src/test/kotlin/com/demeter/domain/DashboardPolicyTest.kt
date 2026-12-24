@@ -8,10 +8,10 @@ import com.demeter.domain.model.EvidenceAxis
 import com.demeter.domain.model.DashboardPolicy
 import com.demeter.domain.model.FreshnessPolicy
 import com.demeter.domain.model.SourceType
-import com.demeter.domain.model.UsageAxis
 import com.demeter.domain.model.UsageWindow
 import com.demeter.domain.model.WindowKind
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -37,29 +37,12 @@ class DashboardPolicyTest {
     )
 
     @Test
-    fun `usage axis reflects capacity at risk semantics`() {
-        // 60% remaining, resets in 3h → about to lose it → URGENT
-        assertEquals(UsageAxis.URGENT, DashboardPolicy.usageAxis(window(capacity = CapacityState.Known(60), resetIn = Duration.ofHours(3)), now))
-        // 60% remaining, resets in 20h → USE_SOON
-        assertEquals(UsageAxis.USE_SOON, DashboardPolicy.usageAxis(window(capacity = CapacityState.Known(60), resetIn = Duration.ofHours(20)), now))
-        // 60% remaining, resets in 3 days → HEALTHY
-        assertEquals(UsageAxis.HEALTHY, DashboardPolicy.usageAxis(window(capacity = CapacityState.Known(60), resetIn = Duration.ofHours(72)), now))
-        // 5% remaining, resets in 3h → nothing meaningful to lose → HEALTHY
-        assertEquals(UsageAxis.HEALTHY, DashboardPolicy.usageAxis(window(capacity = CapacityState.Known(5), resetIn = Duration.ofHours(3)), now))
-        assertEquals(UsageAxis.EXHAUSTED, DashboardPolicy.usageAxis(window(capacity = CapacityState.Exhausted), now))
-        assertEquals(UsageAxis.EXHAUSTED, DashboardPolicy.usageAxis(window(capacity = CapacityState.Known(0)), now))
-        assertEquals(UsageAxis.UNKNOWN, DashboardPolicy.usageAxis(window(capacity = CapacityState.UnknownLimit()), now))
-        assertEquals(UsageAxis.RESET_PASSED, DashboardPolicy.usageAxis(window(capacity = CapacityState.Known(40), resetIn = Duration.ofHours(-1)), now))
-    }
-
-    @Test
     fun `a reset the screen gave only by date has not passed until that day is over`() {
         val zone = ZoneId.of("America/New_York")
         val midnight = Instant.parse("2026-07-12T04:00:00Z") // the screen said "resets on July 12"
         val muse = window(capacity = CapacityState.Known(37), resetIn = null).copy(resetAt = midnight, resetTimeShown = false)
-        // 8 AM on July 12: it may reset any moment, so what is left is still at risk.
-        assertEquals(UsageAxis.URGENT, DashboardPolicy.usageAxis(muse, now, zone))
-        assertEquals(UsageAxis.RESET_PASSED, DashboardPolicy.usageAxis(muse, Instant.parse("2026-07-13T04:00:01Z"), zone))
+        assertFalse(muse.resetHasPassed(now, zone)) // 8 AM on July 12: it may reset any moment
+        assertTrue(muse.resetHasPassed(Instant.parse("2026-07-13T04:00:01Z"), zone))
     }
 
     @Test
@@ -121,7 +104,6 @@ class DashboardPolicyTest {
         // "resets on July 12", read at 8 AM on July 12: the card says "Use it — resets today".
         val muse = window(id = "muse", capacity = CapacityState.Known(60), resetIn = null)
             .copy(resetAt = Instant.parse("2026-07-12T04:00:00Z"), resetTimeShown = false)
-        assertEquals(UsageAxis.URGENT, DashboardPolicy.usageAxis(muse, now, zone))
         assertTrue(DashboardPolicy.capacityAtRisk(muse, now, zone) > 0.0)
         assertEquals("muse", DashboardPolicy.suggestedNext(listOf(muse), now, zone)?.id)
         // Once that day is over, the figure belongs to an ended cycle: nothing is at risk.
@@ -134,9 +116,8 @@ class DashboardPolicyTest {
     fun `an old reading counts for half`() {
         val stale = window(id = "stale", capacity = CapacityState.Known(90), resetIn = Duration.ofHours(3), observedAgo = Duration.ofHours(10))
         val current = window(id = "current", capacity = CapacityState.Known(60), resetIn = Duration.ofHours(3))
-        assertEquals(EvidenceAxis.STALE, DashboardPolicy.windowStatus(stale, now).evidence)
         assertEquals("current", DashboardPolicy.suggestedNext(listOf(stale, current), now)?.id)
-        // Alone, it may still be worth a look; the banner shows how old it is.
+        // Alone, it may still be worth a look; the card shows how old it is.
         assertEquals("stale", DashboardPolicy.suggestedNext(listOf(stale), now)?.id)
     }
 
@@ -153,10 +134,6 @@ class DashboardPolicyTest {
         val noReset = window(id = "rolling", capacity = CapacityState.Known(90), resetIn = null)
         val exhausted = window(id = "gone", capacity = CapacityState.Exhausted, resetIn = Duration.ofHours(1))
         val all = listOf(passedTimed, passedDateOnly, startsOnUse, projected, noReset, exhausted)
-        assertEquals(
-            listOf(UsageAxis.RESET_PASSED, UsageAxis.RESET_PASSED, UsageAxis.RESET_PASSED, UsageAxis.UNKNOWN, UsageAxis.HEALTHY, UsageAxis.EXHAUSTED),
-            all.map { DashboardPolicy.usageAxis(it, now, zone) },
-        )
         all.forEach { assertEquals(it.id, 0.0, DashboardPolicy.capacityAtRisk(it, now, zone), 0.0) }
         assertNull(DashboardPolicy.suggestedNext(all, now, zone))
     }

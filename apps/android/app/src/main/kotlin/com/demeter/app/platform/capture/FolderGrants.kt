@@ -3,7 +3,9 @@ package com.demeter.app.platform.capture
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Environment
 import android.provider.DocumentsContract
+import java.io.File
 
 /**
  * Folder access through the Storage Access Framework. The user picks a folder once in the
@@ -23,7 +25,13 @@ object FolderGrants {
         val uri: Uri,
     )
 
-    /** A hint for the picker's starting folder, e.g. "Pictures/Screenshots". */
+    /** Where the picker starts. Some phones keep screenshots in DCIM, not Pictures: the folder used last wins. */
+    fun screenshotsUri(): Uri = initialUri(
+        listOf("Pictures/Screenshots", "DCIM/Screenshots")
+            .maxBy { File(Environment.getExternalStorageDirectory(), it).lastModified() },
+    )
+
+    /** A hint for the picker's starting folder, e.g. "Documents/DemeterBridge". */
     fun initialUri(relativePath: String): Uri =
         DocumentsContract.buildDocumentUri(EXTERNAL_STORAGE_AUTHORITY, "primary:$relativePath")
 

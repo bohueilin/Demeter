@@ -103,8 +103,7 @@ class ScreenClassifierTest {
             assertNull(r.provider)
             assertTrue(r.signals.toString(), r.signals.single().startsWith("Demeter's own screen"))
         }
-        // The providers' own wording is not mistaken for Demeter's, including Codex's terminal,
-        // which puts the reset right after "% left" in parentheses.
+        // The providers' own wording, Codex's terminal included, is not mistaken for Demeter's.
         val codexTerminal = listOf(line("Codex", 200, 200), line("5h limit: 62% left (resets 15:50)", 400, 300))
         listOf(Screens.claude, Screens.gemini, Screens.geminiUk, Screens.chatgpt, Screens.perplexity, Screens.muse, Screens.codex, codexTerminal)
             .forEach { assertTrue(ScreenClassifier.classify(it).signals.toString(), ScreenClassifier.classify(it).isUsageScreen) }
@@ -112,13 +111,6 @@ class ScreenClassifierTest {
 
     @Test
     fun codexScreenIsClearlyOpenAi() = assertClearly(Provider.OPENAI, Screens.codex)
-
-    @Test
-    fun anAsOfLineOnAProvidersOwnUsageScreenIsStillRead() {
-        // The widget's age line names Demeter only when no app's own usage wording is on screen.
-        assertClearly(Provider.OPENAI, Screens.codex + line("as of 2:00 PM", 400, 300))
-        assertClearly(Provider.PERPLEXITY, Screens.perplexity + line("As of Nov 30", 400, 260))
-    }
 
     @Test
     fun anotherAppsOwnWordsMakeItLow() {

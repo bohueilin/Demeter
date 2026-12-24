@@ -138,7 +138,7 @@ window.
    never failing the whole envelope.
 
 Rejected envelopes change no evidence, no trust and no `seq`. Each is recorded once in the audit
-log in plain language, and the phone shows the latest refusal on the pairing ("Last snapshot
+log in plain language, and the phone shows the latest refusal on the pairing ("Last file
 ignored: …") so a broken bridge never looks healthy.
 
 ## What a bridge must never do

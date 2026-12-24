@@ -41,6 +41,11 @@ class CaptureSettings(context: Context) {
         get() = prefs.getBoolean(KEY_NUDGE_DISMISSED, false)
         set(value) = prefs.edit().putBoolean(KEY_NUDGE_DISMISSED, value).apply()
 
+    /** The same for the invitation to allow reminder notifications. */
+    var reminderNudgeDismissed: Boolean
+        get() = prefs.getBoolean(KEY_REMINDER_NUDGE_DISMISSED, false)
+        set(value) = prefs.edit().putBoolean(KEY_REMINDER_NUDGE_DISMISSED, value).apply()
+
     /** Bridge windows the last snapshot reported but Demeter couldn't link on its own (JSON). */
     var bridgeUnlinkedJson: String?
         get() = prefs.getString(KEY_BRIDGE_UNLINKED, null)
@@ -64,10 +69,6 @@ class CaptureSettings(context: Context) {
         get() = prefs.getLong(KEY_LAST_PASS, 0L)
         set(value) = prefs.edit().putLong(KEY_LAST_PASS, value).apply()
 
-    var lastPassSummary: String?
-        get() = prefs.getString(KEY_LAST_SUMMARY, null)
-        set(value) = prefs.edit().putString(KEY_LAST_SUMMARY, value).apply()
-
     val anyInboxEnabled: Boolean get() = screenshotTree != null || bridgeTree != null
 
     /**
@@ -79,7 +80,8 @@ class CaptureSettings(context: Context) {
         prefs.edit()
             .remove(KEY_SCREENSHOT_TREE).remove(KEY_SCREENSHOT_SINCE).remove(KEY_BRIDGE_TREE)
             .remove(KEY_AUTO_APPLY).remove(KEY_LAST_PASS).remove(KEY_LAST_SUMMARY).remove(KEY_BRIDGE_UNLINKED)
-            .remove(KEY_AUTO_REMINDERS).remove(KEY_NUDGE_DISMISSED).remove(KEY_BRIDGE_IGNORED)
+            .remove(KEY_AUTO_REMINDERS).remove(KEY_NUDGE_DISMISSED).remove(KEY_REMINDER_NUDGE_DISMISSED)
+            .remove(KEY_BRIDGE_IGNORED)
             .apply()
         ScreenshotInbox.forgetLedgerKey()
     }
@@ -90,11 +92,12 @@ class CaptureSettings(context: Context) {
         const val KEY_BRIDGE_TREE = "capture_bridge_tree"
         const val KEY_AUTO_APPLY = "capture_auto_apply"
         const val KEY_LAST_PASS = "capture_last_pass"
-        const val KEY_LAST_SUMMARY = "capture_last_summary"
+        const val KEY_LAST_SUMMARY = "capture_last_summary" // no longer written, still wiped
         const val KEY_BRIDGE_UNLINKED = "capture_bridge_unlinked"
         const val KEY_BRIDGE_IGNORED = "capture_bridge_ignored"
         const val KEY_AUTO_REMINDERS = "auto_reminders"
         const val KEY_NUDGE_DISMISSED = "capture_nudge_dismissed"
+        const val KEY_REMINDER_NUDGE_DISMISSED = "reminder_nudge_dismissed"
         const val KEY_LEDGER_TIDIED = "capture_screenshot_ledger_tidied"
     }
 }

@@ -306,7 +306,7 @@ class BridgeLinkingTest {
         val offered = BridgeInbox.linkTargets(fable, listOf(work, home, chatgpt), windows, feeds, canAddAccount = true)
         assertEquals(listOf("work" to "w1", "work" to null, "home" to null, null to null), places(offered))
         assertEquals(
-            listOf("All models on Work", "a new window on Work", "a new window on Home", "a new Claude account"),
+            listOf("All models on Work", "a new limit on Work", "a new limit on Home", "a new Claude account"),
             offered.map { it.description },
         )
         val full = BridgeInbox.linkTargets(fable, listOf(work, home), windows, feeds, canAddAccount = false)

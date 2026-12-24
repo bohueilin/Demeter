@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Contextual: requested only after the user enables a reminder. -->
+    <!-- Asked for only once a reminder or automatic updates are turned on. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Deliberately absent: INTERNET (v1 is fully local — data cannot leave the
@@ -25,16 +25,18 @@
 
         <activity
             android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:exported="true"
             android:launchMode="singleTask">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Accept a screenshot shared from the ChatGPT/Claude app (or any gallery).
-                 Demeter reads it on-device with OCR; the image is never stored or sent. -->
+            <!-- Screenshots shared from a gallery or another app. Demeter reads them on this
+                 phone; a picture is never stored or sent. -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="image/*" />
             </intent-filter>
@@ -55,7 +57,7 @@
             </intent-filter>
         </receiver>
 
-        <!-- Automatic capture: plain JobScheduler (no WorkManager, which would merge network
+        <!-- Automatic updates: plain JobScheduler (no WorkManager, which would merge network
              and foreground-service permissions). Only the system may bind it. -->
         <service
             android:name=".platform.capture.CaptureJobService"
@@ -70,7 +72,7 @@
         <receiver
             android:name=".platform.widget.UsageWidgetProvider"
             android:exported="false"
-            android:label="Demeter usage">
+            android:label="Use next">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>

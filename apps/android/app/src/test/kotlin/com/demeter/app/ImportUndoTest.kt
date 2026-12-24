@@ -109,9 +109,9 @@ class ImportUndoTest {
             windows = listOf(window(a)),
         ).single()
         val line = update.describe(now = wednesday, zone = utc)
-        assertTrue(line, line.startsWith("Updated 2d ago: Current session 76% left"))
+        assertTrue(line, line.startsWith("Checked 2 days ago: Current session 76% left"))
         // Last cycle's figure never reads as current.
-        assertTrue(line, line.endsWith("a reset has passed since"))
-        assertEquals("Updated 1h ago: Current session 76% left", update.describe(now = monday9.plusSeconds(3_600), zone = utc))
+        assertTrue(line, line.endsWith("(has reset since)"))
+        assertEquals("Checked 1h ago: Current session 76% left", update.describe(now = monday9.plusSeconds(3_600), zone = utc))
     }
 }

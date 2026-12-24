@@ -1,19 +1,18 @@
-# Demeter — Android app (demo build)
+# Demeter — Android app
 
-Local-first Android app that monitors AI usage allowances and reset windows across
-ChatGPT (OpenAI) and Claude (Anthropic) accounts, with truthful, freshness-aware
-reset reminders. Built per `Demeter_PRD_Android_Pixel_10_Pro_XL_v2.1.md` +
+Local-first Android app that shows which AI tool to use next, before what's left in it resets.
+It covers ChatGPT, Claude, Gemini, Muse and Perplexity. Built per `Demeter_PRD_Android_Pixel_10_Pro_XL_v2.1.md` +
 `Demeter_PRD_v2.2_Design_Revision_Addendum.md` (external design review incorporated).
 
-## What this demo build covers (the Tier 1 local consumer loop)
+## What it covers
 
 - Onboarding with zero permission prompts; local-first (no account, no cloud).
-- Add up to 3 accounts per provider; providers shown as text labels (no logos).
-- Evidence entry: manual chips/slider + paste-assist parser (assistive autofill —
-  best-effort, never force-matched, everything editable).
+- Five tools, up to 3 accounts each.
+- Numbers come from screenshots (on-device OCR), typing, pasted text, or the Mac helper. If Demeter
+  isn't sure, it asks before saving; everything can be corrected.
 - Append-only evidence history in Room; corrections never rewrite history.
-- Today dashboard: orthogonal status axes (usage / evidence freshness / source /
-  reminder health), stable card order, "Suggested next" banner (no auto-reorder).
+- Today: one red card with the tool to use next, the others as rows in the same order, each number
+  with its age. Perplexity is always last and never suggested.
 - Unknown limits show the reset countdown — never an invented percentage.
 - Reminder rules per window: lead times {48,24,12,8,4,2,1}h, two-control model
   (evidence policy: current-only vs last-known + separate unknown-remaining opt-in),
@@ -26,18 +25,18 @@ reset reminders. Built per `Demeter_PRD_Android_Pixel_10_Pro_XL_v2.1.md` +
   tag-reuse (retries update instead of duplicating).
 - Plain-language audit trail: delivered (on time / delayed by Android), suppressed
   (with reason), blocked, repaired.
-- Sample data mode for instant demo.
+- Example tools for an instant look.
+- A home screen widget and a Quick Settings tile.
 
-## Deliberately out of demo scope (per plan Phases 6–8)
+## Deliberately not built
 
-Screenshot OCR (ML Kit), Sharesheet import, cloud/email/Sign-in-with-Google,
-user-owned bridge, widgets, Play release hardening.
+Anything that needs the internet: cloud sync, automatic email, signing in.
 
-## Demo-build deviations from the v1 plan (temporary, logged)
+## Deviations from the v1 plan
 
 - Two Gradle modules (`:app`, `:domain` pure JVM) instead of the slim 8-module graph.
 - Manual DI (AppContainer) instead of Hilt; SharedPreferences instead of Proto DataStore.
-- compileSdk/targetSdk 35 (not 37); strings not yet externalized; simplified fit
+- compileSdk/targetSdk 36 (not 37); strings not yet externalized; simplified fit
   heuristics (adaptive grid) instead of the full candidate/measurement engine.
 
 ## Build & run
@@ -49,6 +48,5 @@ export JAVA_HOME=$(/opt/homebrew/bin/brew --prefix openjdk@21)/libexec/openjdk.j
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Demo walkthrough: onboarding → "Try with sample data" → open the stale Work account →
-Update usage → set a reminder (2h lead, "Use last known data") → allow notifications →
-Settings → "Send test notification" → check the account's Activity log for the audit trail.
+To look around: *See the full example* → tap a bell and pick a day → allow notifications →
+Settings → *Send a test reminder* → Settings → *History*.

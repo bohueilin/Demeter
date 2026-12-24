@@ -38,7 +38,7 @@ object CapturePass {
     /**
      * A background pass must never take the app down: an unexpected failure in one inbox (a
      * Keystore error, a provider file in a shape nobody foresaw) skips it this time and says so
-     * in the activity log, and the next pass tries again.
+     * in the history, and the next pass tries again.
      */
     private suspend fun <T> guarded(app: DemeterApp, what: String, block: suspend () -> T): T? = try {
         block()
@@ -48,7 +48,7 @@ object CapturePass {
         runCatching {
             app.container.repository.logEvent(
                 null, null, "capture_error",
-                "Automatic capture skipped $what this time (${e.javaClass.simpleName}); it will try again.",
+                "Demeter couldn't read $what this time and will try again (${e.javaClass.simpleName}).",
             )
         }
         null
@@ -64,7 +64,6 @@ object CapturePass {
             val summary = Summary(screenshots, bridge)
             app.container.reconciler.reconcile(if (summary.changedEvidence) "inbox" else reason)
             settings.lastPassAtEpochSec = Instant.now().epochSecond
-            summary.describe()?.let { settings.lastPassSummary = it }
             UsageWidget.refresh(app)
             summary
         }

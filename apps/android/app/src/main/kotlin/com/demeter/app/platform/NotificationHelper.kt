@@ -8,11 +8,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.demeter.app.MainActivity
 import com.demeter.app.R
+import com.demeter.app.ui.screens.percentLeft
 import com.demeter.domain.model.CadenceKind
 import com.demeter.domain.model.MonitoredAccount
 import com.demeter.domain.model.ResetCadence
@@ -21,16 +23,13 @@ import com.demeter.domain.reminder.DeliveryDecision
 import com.demeter.domain.reminder.ReminderIntent
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 
 object NotificationHelper {
 
     const val CHANNEL_REMINDERS = "usage_reminders"
-    const val CHANNEL_SERVICE = "service_alerts"
     const val CHANNEL_CAPTURE = "automatic_updates"
     private const val NOTIFICATION_ID = 1001
     private const val CAPTURE_ID = 2001
-    private val RESET_DAY: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE, MMM d")
     const val TAG_REVIEW = "demeter:review"
 
     fun importTag(importId: String) = "demeter:import:$importId"
@@ -40,45 +39,46 @@ object NotificationHelper {
         nm.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_REMINDERS,
-                "Usage reminders",
+                "Reminders",
                 NotificationManager.IMPORTANCE_DEFAULT,
             ).apply {
-                description = "Reminders before an allowance resets"
+                description = "Before a limit resets, and when it has"
                 // Default: details hidden on the lock screen. Users own this setting
                 // after creation; Android never lets us overwrite their choice.
                 lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
             },
         )
-        nm.createNotificationChannel(
-            NotificationChannel(
-                CHANNEL_SERVICE,
-                "Service and account alerts",
-                NotificationManager.IMPORTANCE_LOW,
-            ).apply { description = "Connection and app status" },
-        )
+        // Earlier versions made this one and never used it.
+        nm.deleteNotificationChannel("service_alerts")
         nm.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_CAPTURE,
-                "Automatic updates",
+                "Updates from screenshots",
                 NotificationManager.IMPORTANCE_LOW,
             ).apply {
-                // Only screenshot imports post here; updates from the Mac arrive silently.
-                description = "When Demeter updates an account from a screenshot, with Undo"
+                // Only screenshots post here; updates from the Mac arrive silently.
+                description = "When Demeter reads a screenshot by itself, with Undo"
                 lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
             },
         )
     }
 
+    /** Android's own notification page for Demeter: the way back once a person said no. */
+    fun openSettings(context: Context) {
+        context.startActivity(
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
+        )
+    }
+
     /**
-     * Quiet confirmation that a screenshot updated an account, with one-tap Undo. Tapping it
-     * opens Automatic capture, whose recent-updates list keeps the same Undo — so the tap that
-     * dismisses this notification never takes the way back with it.
+     * Quiet confirmation that a screenshot updated a tool, with one-tap Undo. Tapping it opens
+     * "Read new screenshots", whose list keeps the same Undo, so the tap that dismisses this
+     * notification never takes the way back with it.
      */
     fun postImported(
         context: Context,
         importId: String,
         nickname: String,
-        provider: com.demeter.domain.model.Provider,
         summary: String,
         readAt: Instant,
     ) {
@@ -93,11 +93,11 @@ object NotificationHelper {
         )
         val builder = captureBuilder(
             context,
-            title = "$nickname updated from your screenshot",
+            title = "$nickname updated",
             // The figures are dated when they were true, like the in-app list: a screenshot
             // read hours after it was taken must not pass for the current reading.
             body = importedBody(summary, readAt),
-            publicTitle = "Demeter updated your usage",
+            publicTitle = "Demeter updated your numbers",
             openIntent = Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_DESTINATION, "capture"),
             requestCode = "open:$importId".hashCode(),
         ).addAction(R.drawable.ic_notification, "Undo", undo)
@@ -110,17 +110,12 @@ object NotificationHelper {
      */
     fun postNeedsReview(context: Context, waiting: Int) {
         if (!canPost(context)) return
-        val one = waiting == 1
+        val title = if (waiting == 1) "A picture needs a look" else "$waiting pictures need a look"
         val builder = captureBuilder(
             context,
-            title = if (one) "A screenshot needs a quick look" else "$waiting screenshots need a quick look",
-            body = if (one) {
-                "Demeter read it but wasn't sure enough to apply it on its own. One tap in Review."
-            } else {
-                "Demeter read them but wasn't sure enough to apply them on its own. One tap each in Review."
-            },
-            // Nothing was applied: the locked screen must not claim an update.
-            publicTitle = if (one) "Demeter has a screenshot to review" else "Demeter has screenshots to review",
+            title = title,
+            body = "Demeter read it but isn't sure. Tap to check the numbers.",
+            publicTitle = title,
             openIntent = Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_DESTINATION, "review"),
             requestCode = TAG_REVIEW.hashCode(),
         )
@@ -130,7 +125,7 @@ object NotificationHelper {
     /** Clears the Review notification once nothing waits there, or once Review is open. */
     fun cancelNeedsReview(context: Context) = cancel(context, TAG_REVIEW)
 
-    /** Clears the Undo notifications of imports that no longer exist, e.g. with a deleted account. */
+    /** Clears the Undo notifications of updates that no longer exist, e.g. of a removed tool. */
     fun cancelImports(context: Context, importIds: List<String>) {
         importIds.forEach { cancel(context, importTag(it)) }
     }
@@ -139,11 +134,9 @@ object NotificationHelper {
         NotificationManagerCompat.from(context).cancel(tag, CAPTURE_ID)
     }
 
-    /** "As of 2h ago: Weekly 40% left" — undated only when the reading is from the last minute. */
-    internal fun importedBody(summary: String, readAt: Instant, now: Instant = Instant.now()): String {
-        val ago = TimeFormat.agoPhrase(readAt, now)
-        return if (ago == "just now") summary else "As of $ago: $summary"
-    }
+    /** Always dated: a later screenshot of the notification must not pass for a new reading. */
+    internal fun importedBody(summary: String, readAt: Instant, now: Instant = Instant.now()): String =
+        "Checked ${TimeFormat.agoPhrase(readAt, now)}: $summary"
 
     /**
      * The reminder notifications showing for [accountId] (one window when [windowId] is given),
@@ -214,10 +207,38 @@ object NotificationHelper {
     }
 
     /**
-     * Reminders never claim exactness and always disclose the observation time of the
-     * evidence they are based on. Allowance reminders assert remaining capacity;
-     * check-usage reminders only point at the reset and ask for an update.
+     * A reminder's title and text. The reminder page previews it with the same function, so it
+     * can't promise anything else. A number is always given with its age, and is never made up.
      */
+    internal fun reminderText(
+        name: String,
+        window: UsageWindow,
+        deliver: DeliveryDecision.Deliver,
+        resetAt: Instant,
+        cadence: ResetCadence,
+        now: Instant = Instant.now(),
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): Pair<String, String> {
+        val resets = "resets ${TimeFormat.untilReset(resetAt, window.resetTimeShown, now, zone)}"
+        val left = deliver.remainingPercent
+        val ago = TimeFormat.agoPhrase(deliver.asOf, now, zone)
+        val leftSinceReset = percentLeft(window).takeIf { window.resetAt?.isAfter(resetAt) == true }
+        return when (deliver.intent) {
+            // The amount comes first: a collapsed notification cuts a long title off.
+            ReminderIntent.ALLOWANCE -> "$name: $left% left · $resets" to "${window.label}, checked $ago. Use it before it resets."
+            ReminderIntent.CHECK_USAGE -> "$name (${window.label}) $resets" to when {
+                // The number on record is from before an earlier reset, so it says nothing now.
+                window.resetAt != resetAt || left == null -> "Take a screenshot of its usage page to see what is left."
+                else -> "You had $left% left $ago. Take a new screenshot to see what is left now."
+            }
+            ReminderIntent.RESET_HAPPENED -> "$name (${window.label}) has reset" to when {
+                leftSinceReset != null -> "$leftSinceReset% left, checked $ago."
+                cadence.kind == CadenceKind.STARTS_ON_USE -> "A new period starts when you next use it."
+                else -> "Take a screenshot of its usage page to see what you have now."
+            }
+        }
+    }
+
     fun postReminder(
         context: Context,
         logicalId: String,
@@ -228,54 +249,12 @@ object NotificationHelper {
         cadence: ResetCadence,
     ) {
         val provider = account.provider
-        // A reset the screen gave only by date has no honest countdown: name the day instead.
-        val resetPhrase = if (window.resetTimeShown) {
-            TimeFormat.untilPhrase(resetAt)
+        val (title, body) = reminderText(account.nickname, window, deliver, resetAt, cadence)
+        // The button does what the text asks: a screenshot of the usage page, or using the tool.
+        val action = if ("screenshot" in body) {
+            "Open ${provider.displayLabel} usage page" to ProviderLinks.viewIntent(ProviderLinks.usageUrl(provider))
         } else {
-            "on " + RESET_DAY.format(resetAt.atZone(ZoneId.systemDefault()))
-        }
-        val asOfPhrase = TimeFormat.agoPhrase(deliver.asOf)
-        // The stored evidence names an earlier reset: this reminder is for a projected cycle.
-        val projected = window.resetAt != resetAt
-        val (title, body) = when (deliver.intent) {
-            ReminderIntent.ALLOWANCE ->
-                "${account.nickname}: ${deliver.remainingPercent}% left · resets $resetPhrase" to
-                    "${window.label} (${provider.displayLabel}). Based on your update $asOfPhrase. Use it before it resets."
-
-            ReminderIntent.CHECK_USAGE ->
-                when {
-                    projected ->
-                        "${account.nickname}: ${window.label} resets $resetPhrase" to
-                            "Projected from your fixed ${window.label.lowercase()} reset. Open your ${provider.displayLabel} usage page to see what remains."
-                    deliver.remainingPercent != null ->
-                        "${account.nickname}: ${window.label} resets $resetPhrase" to
-                            "You had ${deliver.remainingPercent}% left as of $asOfPhrase. Open your usage page to update what remains."
-                    else ->
-                        "${account.nickname}: ${window.label} resets $resetPhrase" to
-                            "Remaining usage is not available. Check your ${provider.displayLabel} usage and update Demeter."
-                }
-
-            ReminderIntent.RESET_HAPPENED ->
-                if (cadence.kind == CadenceKind.STARTS_ON_USE) {
-                    "${account.nickname}: ${window.label} period ended" to
-                        "A fresh ${provider.displayLabel} allowance starts the next time you use it."
-                } else {
-                    // Delivery only says this once the reset has surely happened; for a reset
-                    // without a time ("October 31", "in 2 days") that is the end of its day,
-                    // which is why the note comes late.
-                    "${account.nickname}: ${window.label} has reset" to
-                        if (window.resetTimeShown) {
-                            "Your ${provider.displayLabel} allowance is back."
-                        } else {
-                            "Your ${provider.displayLabel} allowance is back. The screen didn't show the reset time, " +
-                                "so this note waited until that day was over."
-                        }
-                }
-        }
-        val action = if (deliver.intent == ReminderIntent.RESET_HAPPENED) {
             "Open ${provider.displayLabel}" to ProviderLinks.viewIntent(ProviderLinks.homeUrl(provider))
-        } else {
-            "Open usage page" to ProviderLinks.viewIntent(ProviderLinks.usageUrl(provider))
         }
         // One notice per window: "3d left" once "1d left" arrives, or "40% left" once the
         // reset notice says it is back, would be a finished or superseded figure on show.
@@ -289,8 +268,8 @@ object NotificationHelper {
         post(
             context,
             "demeter:test",
-            "Test reminder from Demeter",
-            "This is what a reminder looks like. Delivery timing is best-effort — Android may delay it slightly.",
+            "Test reminder",
+            "This is what a reminder looks like. Android may deliver one a little late.",
             accountId = null,
         )
     }
@@ -336,8 +315,6 @@ object NotificationHelper {
             .setPublicVersion(publicVersion)
         expiresAt?.let { builder.setTimeoutAfter(java.time.Duration.between(Instant.now(), it).toMillis().coerceAtLeast(1)) }
 
-        // One-tap path to the provider's own usage screen: a screenshot there is all the
-        // Screenshot Inbox needs to update Demeter.
         action?.let { (label, target) ->
             val pending = PendingIntent.getActivity(
                 context,
@@ -348,15 +325,13 @@ object NotificationHelper {
             builder.addAction(R.drawable.ic_notification, label, pending)
         }
 
-        // Optional "Email" action — hands this reminder to the user's mail app, pre-filled.
-        // Tapping a notification action is user interaction, so opening the composer is allowed;
-        // a background alarm could never do it on its own, and Demeter never sends mail itself.
+        // "Email" opens the person's mail app with this reminder filled in; they press Send.
         val address = EmailComposer.addressOf(context)
         if (EmailComposer.looksValid(address)) {
             val mailIntent = EmailComposer.intentFor(
                 to = address,
                 subject = "Demeter: $title",
-                body = "$body\n\nSent from Demeter. Figures are your own recorded evidence, not provider-authoritative numbers.",
+                body = "$body\n\nThese are the numbers you gave Demeter. Check the tool itself for the latest.",
             )
             val mailPending = PendingIntent.getActivity(
                 context,

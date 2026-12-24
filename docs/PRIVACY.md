@@ -17,16 +17,16 @@ Engineering-facing companion to [PRIVACY_POLICY.md](./PRIVACY_POLICY.md). This i
 | Reminder rules | Thresholds, lead times, quiet hours, snooze state, per-account enable flags, notification detail level | User-configured | Low sensitivity. |
 | Reminder schedules | Pending logical trigger times, requested alarm times | Derived | Low sensitivity. |
 | Audit events | Why a reminder was scheduled/suppressed/replaced/fired; timestamps (logical trigger, requested alarm, observed receiver, notification post, user open) | App-generated | May reference account nickname and usage values. Deleted with the owning account and by delete-all. |
-| App settings | Onboarding-complete flag, theme, privacy-mode flag, notification detail level default, last-used UI state, automatic-capture switches and the granted folder URIs | User-configured / app-generated | Low sensitivity. |
+| App settings | Onboarding-complete flag, the *Hide Demeter in recent apps* switch, the *Set reminders for me* switch, the email address typed for *Email a summary* (if any), the *Read new screenshots* and *Mac helper* switches and the granted folder URIs | User-configured / app-generated | Low sensitivity. |
 | Screenshot Inbox ledger | For each image file the inbox looked at: a keyed HMAC-SHA256 of its file id (the key lives in the Android Keystore, cannot be exported, and is deleted when the inbox is turned off or data is deleted), its modified time, and the outcome (imported / needs review / not a usage screen / unreadable) | App-generated | No image, no recognised text, and no file name (screenshot names include the app on screen). Lets Demeter skip files it has already seen. |
-| Review queue | For a usage screenshot Demeter would not apply on its own: the parsed windows (label, percentage, reset time), the capture time, a guessed provider, and the reason | Derived on-device from a user's screenshot | Parsed values only — never the image or its full text. Deleted on Apply or Discard. |
+| Review queue | For a usage screenshot Demeter would not apply on its own: the parsed windows (label, percentage, reset time), the capture time, a guessed provider, and the reason | Derived on-device from a user's screenshot | Parsed values only — never the image or its full text. Deleted on Save or Don't save. |
 | Import records | Which evidence rows an automatic import wrote, so Undo can restore the prior state | App-generated | Low sensitivity. |
 | Mac bridge pairing | The bridge's user-visible name, its public key (SPKI), key fingerprint, last accepted sequence number and snapshot time, collector health text | From a pairing file the user confirmed by fingerprint | A public key is not a secret. No credential of any kind. |
 | Bridge window links | Which bridge-reported window updates which Demeter window | User-confirmed or auto-linked | Low sensitivity. |
 
 **Not stored, ever:** credentials of any kind, provider emails/org IDs, screenshots or images (the Screenshot Inbox reads each image once in memory and keeps only parsed values), recognised screenshot text, contacts, location, device identifiers used for tracking, network logs.
 
-### Automatic capture (v2)
+### Reading new screenshots, and the Mac helper (inbox and bridge in the code)
 
 - **Screenshot Inbox** is opt-in, with a disclosure before the system folder picker. Access is a
   Storage Access Framework grant to the single folder the user picks (read-only, persisted). No
@@ -45,22 +45,19 @@ Engineering-facing companion to [PRIVACY_POLICY.md](./PRIVACY_POLICY.md). This i
 | Store | Name | Contents |
 |---|---|---|
 | Room database | `demeter.db` | Accounts, usage snapshots, reminder rules, reminder schedules, audit events |
-| SharedPreferences | `"demeter"` | Lightweight settings/flags (onboarding, theme, detail level, privacy mode) |
+| SharedPreferences | `"demeter"` | Lightweight settings/flags (onboarding, hide in recent apps, email address, reading new screenshots, Mac helper) |
 
 - Both live in the app's private internal storage (`/data/data/com.demeter.app/`). No external/shared storage is used.
-- No data in `BuildConfig`, resources, or native code. No Android Keystore usage in v1 (nothing secret to protect; revisit if that changes).
+- No data in `BuildConfig`, resources, or native code. The Android Keystore holds one key, the one that scrambles file ids in the inbox ledger.
 - Logging: no data-class contents (nicknames, usage values, pasted text, notification content) in logcat or any persisted log. Audit events live only in Room.
 
 ## 3. Notifications and lock screen
 
 - Local notifications only (no FCM — no network).
-- User-selectable detail levels:
-  1. **Generic** — e.g. "An AI usage window resets soon. Open Demeter for details." No nickname, no values.
-  2. **Nickname + provider.**
-  3. **Remaining value + reset time + nickname.**
-- `VISIBILITY_PRIVATE` by default: lock screen shows only the generic redacted form unless the user relaxes it in system settings.
+- A reminder names the tool, what was left and when it resets.
+- `VISIBILITY_PRIVATE` by default: a locked screen shows only "Demeter reminder. Unlock to view details." unless the user relaxes it in system settings.
 - Never include anything credential-like or cost detail in notification content (nothing of the sort is stored, but this is a contract for future fields).
-- Respect user-modified channel sound/vibration/visibility settings. Channels named for purpose (reminders, reminder-health).
+- Respect user-modified channel sound/vibration/visibility settings. The two channels are named for what they do: *Reminders* and *Updates from screenshots*.
 - Notification content is composed at post time from Room data and is not persisted anywhere except the audit event's reason/timing fields.
 
 ## 4. Backup / extraction posture

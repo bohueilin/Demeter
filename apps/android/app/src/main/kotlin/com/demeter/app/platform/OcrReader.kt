@@ -51,9 +51,6 @@ object OcrReader {
         TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
     }
 
-    /** Flat recognized text (reading order). */
-    suspend fun readText(context: Context, uri: Uri): String = recognize(context, uri).text
-
     /** Recognized lines with positions — lets a parser pair a row's label with its value column. */
     suspend fun readLines(context: Context, uri: Uri): List<OcrLine> =
         recognize(context, uri).textBlocks

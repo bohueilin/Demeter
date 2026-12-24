@@ -45,7 +45,7 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                 runCatching {
                     app.container.repository.logEvent(
                         null, null, "delivery_error",
-                        "A reminder could not be processed (${t.javaClass.simpleName}). It will be repaired on next launch.",
+                        "A reminder could not be shown (${t.javaClass.simpleName}). Demeter will try again when you open it.",
                     )
                 }
             } finally {
@@ -70,7 +70,7 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
 
         if (rule == null || state == null || window == null || accountEntity == null) {
             dao.updateScheduledState(requestCode, "CANCELLED", "data removed before delivery", null)
-            repo.logEvent(entry.accountId, entry.windowId, "suppressed", "A reminder was cancelled because its account or window was removed.")
+            repo.logEvent(entry.accountId, entry.windowId, "suppressed", "A reminder was cancelled because its tool or limit was removed.")
             return
         }
 
@@ -90,7 +90,7 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                     dao.updateScheduledState(requestCode, "BLOCKED", "notifications_disabled", null)
                     repo.logEvent(
                         entry.accountId, entry.windowId, "blocked",
-                        "A reminder was ready but Android notifications are off for Demeter. Fix it in Settings.",
+                        "A reminder could not appear: notifications are off for Demeter.",
                     )
                     return
                 }
@@ -108,13 +108,13 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                 dao.updateScheduledState(requestCode, "DELIVERED", null, now.epochSecond)
                 val plannedAt = Instant.ofEpochSecond(entry.triggerAtEpochSec)
                 val delay = Duration.between(plannedAt, now)
-                val timing = if (delay <= ON_TIME_BAND) "on time" else "delayed ${TimeFormat.span(delay)} by Android"
+                val timing = if (delay <= ON_TIME_BAND) "on time" else "${TimeFormat.span(delay)} late"
                 repo.logEvent(
                     entry.accountId, entry.windowId, "delivered",
                     if (entry.leadMinutes == 0) {
-                        "Reset notice delivered $timing."
+                        "Reminder sent $timing: the limit has reset."
                     } else {
-                        "Reminder delivered $timing (${TimeFormat.leadPhrase(entry.leadMinutes)} before reset)."
+                        "Reminder sent $timing, ${TimeFormat.leadPhrase(entry.leadMinutes)} before the reset."
                     },
                 )
             }

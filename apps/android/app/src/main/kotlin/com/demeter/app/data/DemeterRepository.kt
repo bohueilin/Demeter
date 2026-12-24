@@ -106,7 +106,8 @@ class DemeterRepository(
         db.bridgeDao().deleteLinksForAccount(id)
         val importIds = db.inboxDao().importIdsForAccount(id)
         db.inboxDao().deleteImportRecordsForAccount(id)
-        logEvent(id, null, "account_deleted", "Account and its local history were deleted.")
+        db.reminderDao().deleteEventsForAccount(id)
+        logEvent(null, null, "account_deleted", "You removed a tool and its history.")
         return importIds
     }
 
@@ -237,10 +238,10 @@ class DemeterRepository(
             logEvent(
                 accountId, id, "evidence_recorded",
                 when (source) {
-                    SourceType.MANUAL -> "Usage entered by hand."
-                    SourceType.PASTE -> "Usage updated from pasted text."
-                    SourceType.SCREENSHOT -> "Usage updated from a screenshot."
-                    SourceType.BRIDGE -> "Usage updated from your Mac."
+                    SourceType.MANUAL -> "You typed in $label."
+                    SourceType.PASTE -> "$label updated from text you pasted."
+                    SourceType.SCREENSHOT -> "$label updated from a screenshot."
+                    SourceType.BRIDGE -> "$label updated from your Mac."
                 },
             )
         }
@@ -254,17 +255,15 @@ class DemeterRepository(
             CyclePolicy.anchorShift(prevReset, previous.cadence, resetAt, dateOnly, ZoneId.systemDefault())?.let { shift ->
                 logEvent(
                     accountId, id, "reset_moved",
-                    "${label}'s reset moved ${if (shift.isNegative) "earlier" else "later"} by " +
-                        "${TimeFormat.span(shift.abs())} — projections now follow the new time.",
+                    "$label now resets ${TimeFormat.span(shift.abs())} ${if (shift.isNegative) "earlier" else "later"} than before.",
                 )
             }
         }
-        // Recording your own evidence adopts a sample account: "(sample)" marks
-        // fabricated seed data, and from this update on the account holds yours —
-        // so "Personal (sample)" becomes just "Personal".
+        // Saving real numbers to an example turns it into the user's own:
+        // "Claude (sample)" becomes "Claude".
         db.accountDao().account(accountId)?.let { acct ->
-            if (acct.nickname.endsWith(" (sample)")) {
-                val adopted = acct.nickname.removeSuffix(" (sample)")
+            if (acct.nickname.endsWith(SampleData.SUFFIX)) {
+                val adopted = acct.nickname.removeSuffix(SampleData.SUFFIX)
                 db.accountDao().upsert(acct.copy(nickname = adopted))
                 // Its other windows still hold fabricated figures. Once the account is the user's,
                 // they would read as the user's own numbers — so they go. A window the user
@@ -283,12 +282,7 @@ class DemeterRepository(
                 }
                 logEvent(
                     accountId, null, "sample_adopted",
-                    "Renamed to \"$adopted\" — this account now holds your own evidence." +
-                        when (stale.size) {
-                            0 -> ""
-                            1 -> " Its leftover sample window was removed."
-                            else -> " Its ${stale.size} leftover sample windows were removed."
-                        },
+                    "$adopted now holds your own numbers. Its examples were removed.",
                 )
             }
         }
@@ -335,7 +329,7 @@ class DemeterRepository(
         val message = when {
             kept == 0 -> "Screenshot update undone: ${record.summary}."
             else -> "Screenshot update partly undone: ${record.summary}. " +
-                "$kept window${if (kept == 1) "" else "s"} kept the newer numbers recorded since."
+                "$kept limit${if (kept == 1) "" else "s"} kept the newer number saved since."
         }
         logEvent(record.accountId, null, "import_undone", message)
         true
@@ -347,15 +341,12 @@ class DemeterRepository(
             // An explicit note, so a removal can never be mistaken for an Undo tombstone.
             latest.copy(rowId = 0, deleted = true, observedAtEpochSec = Instant.now().epochSecond, note = "Removed by you"),
         )
-        logEvent(accountId, windowId, "window_removed", "Usage window removed.")
+        logEvent(accountId, windowId, "window_removed", "${latest.label} removed.")
     }
 
     // ---- automatic imports (Screenshot Inbox) ----
 
     fun pendingImports(): Flow<List<PendingImportEntity>> = db.inboxDao().pending()
-
-    fun inboxImportedSince(source: String, sinceEpochSec: Long): Flow<Int> =
-        db.inboxDao().importedSince(source, sinceEpochSec)
 
     // ---- Mac bridge ----
 
@@ -430,7 +421,7 @@ class DemeterRepository(
             } else {
                 logEvent(
                     accountId, null, "import_skipped_newer",
-                    "A screenshot from Review changed nothing: this account already had those numbers or newer ones.",
+                    "A screenshot changed nothing: these numbers, or newer ones, were already saved.",
                 )
                 ReviewOutcome.NothingNewer(accountId)
             }
@@ -450,7 +441,9 @@ class DemeterRepository(
         source: SourceType,
         confirmation: ConfirmationState,
     ): ImportRecordEntity? {
-        val existing = latestWindowsOnce().filter { it.accountId == accountId }
+        // An example's made-up numbers never count as newer than a real picture.
+        val existing = db.evidenceDao().latestWindowsOnce()
+            .filter { it.accountId == accountId && it.note != SampleData.NOTE }.map { it.toDomain() }
         val written = mutableListOf<Long>()
         val labels = mutableListOf<String>()
         for (w in windows) {
@@ -474,7 +467,7 @@ class DemeterRepository(
                 resetAt = w.resetAt,
                 duration = match?.windowDuration ?: w.kind.defaultDuration,
                 source = source,
-                note = "Imported from a screenshot",
+                note = if (source == SourceType.PASTE) "From pasted text" else "Imported from a screenshot",
                 observedAt = capturedAt,
                 confirmation = confirmation,
                 quiet = true,
@@ -498,7 +491,8 @@ class DemeterRepository(
             undone = false,
         )
         db.inboxDao().upsertImportRecord(record)
-        logEvent(accountId, null, "screenshot_imported", "Updated from your screenshot: ${record.summary}.")
+        val from = if (source == SourceType.PASTE) "text you pasted" else "your screenshot"
+        logEvent(accountId, null, "screenshot_imported", "Updated from $from: ${record.summary}.")
         return record
     }
 
@@ -530,7 +524,7 @@ class DemeterRepository(
                 enabled = rule.enabled,
             ),
         )
-        logEvent(rule.accountId, rule.windowId, "rule_saved", if (rule.enabled) "Reminder rule saved." else "Reminder rule saved (off).")
+        logEvent(rule.accountId, rule.windowId, "rule_saved", if (rule.enabled) "Reminders set: ${TimeFormat.leadsDescription(rule.leadMinutes)}." else "Reminders turned off.")
     }
 
     /**
@@ -545,7 +539,7 @@ class DemeterRepository(
         saveRule(rule)
         logEvent(
             accountId, windowId, "auto_reminder",
-            "Reminders set for $label: ${TimeFormat.leadsDescription(rule.leadMinutes)}. Change them any time.",
+            "Demeter set reminders for $label by itself. Change them any time.",
         )
     }
 

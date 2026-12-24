@@ -8,21 +8,21 @@ import java.time.ZoneId
  * Providers Demeter tracks. The enum name is persisted, so entries are only ever added.
  * Display labels name the product people actually open, not the company.
  */
-enum class Provider(val displayLabel: String, val accountNoun: String) {
-    OPENAI("ChatGPT", "OpenAI account"),
-    ANTHROPIC("Claude", "Anthropic account"),
-    GOOGLE("Gemini", "Google account"),
-    PERPLEXITY("Perplexity", "Perplexity account"),
-    MUSE("Muse", "Meta account"),
+enum class Provider(val displayLabel: String) {
+    OPENAI("ChatGPT"),
+    ANTHROPIC("Claude"),
+    GOOGLE("Gemini"),
+    MUSE("Muse"),
+    PERPLEXITY("Perplexity"),
 }
 
-/** Source is a stable fact about where evidence came from — it is not a freshness state. */
+/** Where a number came from, worded to go before its age: "Screenshot 14 min ago". */
 enum class SourceType(val displayLabel: String) {
-    MANUAL("Entered manually"),
-    PASTE("Pasted text"),
+    MANUAL("Typed in"),
+    PASTE("Pasted"),
     SCREENSHOT("Screenshot"),
     /** Read by the paired Mac helper from the provider's own usage report. */
-    BRIDGE("Your Mac"),
+    BRIDGE("From your Mac"),
 }
 
 /**
@@ -38,11 +38,11 @@ enum class ConfirmationState {
 }
 
 enum class WindowKind(val displayLabel: String, val defaultDuration: Duration?) {
-    SESSION("Session", Duration.ofHours(5)),
+    SESSION("5-hour", Duration.ofHours(5)),
     WEEKLY("Weekly", Duration.ofDays(7)),
     MONTHLY("Monthly", Duration.ofDays(30)),
     CREDITS("Credits", null),
-    CUSTOM("Custom", null),
+    CUSTOM("Other", null),
 }
 
 /**

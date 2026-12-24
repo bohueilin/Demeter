@@ -1,20 +1,27 @@
 package com.demeter.app.ui
 
 import android.app.Application
+import android.net.Uri
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.demeter.app.DemeterApp
 import com.demeter.app.data.SampleData
+import com.demeter.app.data.UsageScreenParser
 import com.demeter.app.platform.capture.BridgeInbox
 import com.demeter.app.platform.capture.CaptureJobs
 import com.demeter.app.platform.capture.CapturePass
 import com.demeter.app.platform.capture.CaptureSettings
 import com.demeter.app.platform.capture.FolderGrants
+import com.demeter.app.platform.capture.ImportUndo
+import com.demeter.app.platform.capture.PickedScreenshots
 import com.demeter.app.platform.widget.UsageWidget
 import com.demeter.app.platform.EmailComposer
 import com.demeter.app.platform.NotificationHelper
 import com.demeter.app.platform.TimeFormat
 import com.demeter.domain.model.CapacityState
+import com.demeter.domain.model.ConfirmationState
 import com.demeter.domain.model.Provider
 import com.demeter.domain.model.SourceType
 import com.demeter.domain.model.WindowKind
@@ -26,16 +33,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.time.Duration
 import java.time.Instant
-
-/** Outcome of running OCR on a picked screenshot. */
-sealed interface ScreenshotResult {
-    /** A multi-window usage screen (e.g. Claude's Usage page) — every detected window. */
-    data class Multi(val windows: List<com.demeter.app.data.UsageScreenParser.ParsedWindow>) : ScreenshotResult
-    /** A single-window screen or free text — hand off to the paste-assist parser. */
-    data class Single(val text: String) : ScreenshotResult
-    /** The image could not be decoded or held no readable text. */
-    data object Failed : ScreenshotResult
-}
 
 class DemeterViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -63,40 +60,38 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
             val latest = repo.latestWindowsOnce()
             val now = Instant.now()
             val text = buildString {
-                appendLine("Demeter — usage summary")
+                appendLine("Demeter: what is left")
                 appendLine(TimeFormat.resetLabel(now))
                 appendLine()
-                if (accountRows.isEmpty()) appendLine("No accounts yet.")
+                if (accountRows.isEmpty()) appendLine("No tools yet.")
                 accountRows.forEach { a ->
-                    val providerLabel = runCatching { Provider.valueOf(a.provider).displayLabel }
-                        .getOrDefault(a.provider)
-                    appendLine("$providerLabel — ${a.nickname}")
+                    val tool = Provider.valueOf(a.provider).displayLabel
+                    appendLine(if (a.nickname.contains(tool, ignoreCase = true)) a.nickname else "${a.nickname} ($tool)")
                     val mine = com.demeter.app.ui.screens.upcoming(latest.filter { it.accountId == a.id }, now)
-                    if (mine.isEmpty()) appendLine("  (no upcoming reset known)")
+                    if (mine.isEmpty()) appendLine("  No current numbers")
                     mine.forEach { w ->
                         val capacity = when (val c = w.capacity) {
                             is CapacityState.Known -> "${c.remainingPercent}% left"
                             is CapacityState.Exhausted -> "used up"
-                            is CapacityState.UnknownLimit -> "remaining not shown"
+                            is CapacityState.UnknownLimit -> "amount left not known"
                         }
                         // A reset the screen gave only by day is named by day, never counted to a midnight.
                         val reset = w.resetAt?.let {
                             "resets ${TimeFormat.parsedResetLabel(it, w.resetTimeShown)} " +
                                 "(${TimeFormat.untilReset(it, w.resetTimeShown, now)})"
-                        } ?: "no reset time recorded"
-                        appendLine("  • ${w.label}: $capacity — $reset")
-                        appendLine("      updated ${TimeFormat.agoPhrase(w.observedAt, now)}")
+                        } ?: "no reset time yet"
+                        appendLine("  • ${w.label}: $capacity, $reset (checked ${TimeFormat.agoPhrase(w.observedAt, now)})")
                     }
                     appendLine()
                 }
-                appendLine("Figures are your own recorded evidence, not provider-authoritative numbers.")
+                appendLine("These are the numbers you gave Demeter. Check the tool itself for the latest.")
             }
-            onReady("Demeter usage summary", text)
+            onReady("What is left on my AI tools", text)
         }
     }
 
     /** Privacy mode: blocks screenshots and hides content in the app switcher (FLAG_SECURE). */
-    val privacySecure = androidx.compose.runtime.mutableStateOf(prefs.getBoolean("privacy_secure", false))
+    val privacySecure = mutableStateOf(prefs.getBoolean("privacy_secure", false))
 
     fun setPrivacySecure(enabled: Boolean) {
         prefs.edit().putBoolean("privacy_secure", enabled).apply()
@@ -104,18 +99,28 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             repo.logEvent(
                 null, null, "privacy_mode",
-                if (enabled) "Privacy mode on: app content hidden in screenshots and the app switcher." else "Privacy mode off.",
+                if (enabled) "Demeter is hidden in recent apps." else "Demeter shows in recent apps again.",
             )
         }
     }
 
-    fun addAccount(provider: Provider, nickname: String, onResult: (String?) -> Unit) {
+    /** Adds each tool under its own name. Real tools replace any examples. */
+    fun addTools(tools: List<Provider>, onAdded: (accountIds: List<String>) -> Unit) {
         viewModelScope.launch {
-            if (!repo.canAddAccount(provider)) {
-                onResult(null)
-            } else {
-                onResult(repo.addAccount(provider, nickname))
-            }
+            removeSamples()
+            onAdded(tools.filter { repo.canAddAccount(it) }.map { repo.addAccount(it, it.displayLabel) })
+        }
+    }
+
+    /** Adds one more account of a tool, under the name the person gave it. */
+    fun addAccount(provider: Provider, name: String, onAdded: (accountId: String) -> Unit) {
+        viewModelScope.launch { if (repo.canAddAccount(provider)) onAdded(repo.addAccount(provider, name.trim())) }
+    }
+
+    fun renameAccount(accountId: String, name: String) {
+        viewModelScope.launch {
+            container.db.accountDao().rename(accountId, name.trim())
+            UsageWidget.refresh(getApplication())
         }
     }
 
@@ -128,14 +133,13 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
         resetAt: Instant?,
         duration: Duration?,
         source: SourceType,
-        note: String?,
         // False keeps a date-only reset ("resets on October 31") date-only when it is re-saved.
         resetTimeShown: Boolean = true,
         onDone: () -> Unit = {},
     ) {
         viewModelScope.launch {
             repo.recordEvidence(
-                accountId, windowId, label, kind, capacity, resetAt, duration, source, note,
+                accountId, windowId, label, kind, capacity, resetAt, duration, source, note = null,
                 resetTimeShown = resetTimeShown,
             )
             container.reconciler.reconcile("evidence_change")
@@ -202,23 +206,38 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun deleteAccount(accountId: String, onDone: () -> Unit = {}) {
+    fun deleteAccount(accountId: String, onDone: () -> Unit) {
         viewModelScope.launch {
-            // A pass in flight would write the account's bridge links and evidence back.
-            val importIds = CapturePass.exclusive { repo.deleteAccount(accountId) }
-            // Their Undo notifications show the account's name and figures: they go too.
-            NotificationHelper.cancelImports(getApplication(), importIds)
-            NotificationHelper.cancelReminders(getApplication(), accountId)
-            container.reconciler.reconcile("account_deleted")
+            removeAccount(accountId)
+            onDone()
+        }
+    }
+
+    private suspend fun removeAccount(accountId: String) {
+        // A pass in flight would write the account's bridge links and evidence back.
+        val importIds = CapturePass.exclusive { repo.deleteAccount(accountId) }
+        // Their Undo notifications show the account's name and figures: they go too.
+        NotificationHelper.cancelImports(getApplication(), importIds)
+        NotificationHelper.cancelReminders(getApplication(), accountId)
+        container.reconciler.reconcile("account_deleted")
+        UsageWidget.refresh(getApplication())
+    }
+
+    private suspend fun removeSamples() =
+        repo.accounts().first().filter { it.nickname.endsWith(SampleData.SUFFIX) }.forEach { removeAccount(it.id) }
+
+    fun seedSamples(onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            removeSamples()
+            SampleData.seed(container.db)
             UsageWidget.refresh(getApplication())
             onDone()
         }
     }
 
-    fun seedSamples(onDone: () -> Unit = {}) {
+    fun clearSamples(onDone: () -> Unit) {
         viewModelScope.launch {
-            SampleData.seed(container.db)
-            UsageWidget.refresh(getApplication())
+            removeSamples()
             onDone()
         }
     }
@@ -227,121 +246,60 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
         NotificationHelper.postTest(getApplication())
     }
 
-    // ---- On-device screenshot OCR (no network, image never stored) ----
+    // ---- pictures the person picked or shared ----
 
-    /** Text recognized from a shared screenshot, awaiting the Import screen. */
-    val pendingImport = androidx.compose.runtime.mutableStateOf<String?>(null)
+    /** Something to tell the person once, on Today; [undo] is what its Undo button takes back. */
+    data class Message(val text: String, val undo: List<PickedScreenshots.Saved> = emptyList())
 
-    /** Monotonic token: a newer share or an explicit clear invalidates any in-flight OCR write. */
-    private var importGeneration = 0L
+    val message = mutableStateOf<Message?>(null)
 
-    /** Windows detected from a screenshot, staged for the multi-window import preview. */
-    var pendingWindows: List<com.demeter.app.data.UsageScreenParser.ParsedWindow> = emptyList()
-        private set
-    var pendingWindowsAccountId: String? = null
-        private set
+    /** How many reads are under way, so a screen can say "Reading…". */
+    val picturesReading = mutableIntStateOf(0)
 
-    /**
-     * Runs on-device OCR on a user-picked screenshot. If the image is a multi-window usage
-     * screen (e.g. Claude's Usage page) it returns every detected window; otherwise it returns
-     * the flat recognized text for the single-window paste-assist. On-device; image never stored.
-     */
-    fun readScreenshot(uri: android.net.Uri, onResult: (ScreenshotResult) -> Unit) {
+    /** Reads [uris] with the same care as the watched folder, then reports what became of them. */
+    fun readPictures(uris: List<Uri>, accountId: String? = null, onDone: (PickedScreenshots.Outcome) -> Unit) {
         viewModelScope.launch {
-            val lines = runCatching {
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                    com.demeter.app.platform.OcrReader.readLines(getApplication(), uri)
-                }
-            }.getOrNull()
-            if (lines == null) {
-                onResult(ScreenshotResult.Failed)
-                return@launch
+            picturesReading.intValue++
+            val outcome = try {
+                PickedScreenshots.read(getApplication(), uris, accountId)
+            } finally {
+                picturesReading.intValue--
             }
-            val windows = com.demeter.app.data.UsageScreenParser.parse(lines)
-            if (windows.size >= 2) {
-                onResult(ScreenshotResult.Multi(windows))
-            } else {
-                val text = lines.sortedWith(compareBy({ it.cy }, { it.cx }))
-                    .joinToString("\n") { it.text }
-                    .takeIf { it.isNotBlank() }
-                onResult(if (text == null) ScreenshotResult.Failed else ScreenshotResult.Single(text))
-            }
+            message.value = outcome.message()?.let { Message(it, outcome.saved) }
+            onDone(outcome)
         }
     }
 
-    fun stagePendingWindows(accountId: String, windows: List<com.demeter.app.data.UsageScreenParser.ParsedWindow>) {
-        pendingWindowsAccountId = accountId
-        pendingWindows = windows
+    /** Newest first and one at a time: undoing an older picture does nothing while a newer one stands. */
+    fun undo(saved: List<PickedScreenshots.Saved>) {
+        viewModelScope.launch {
+            saved.asReversed().forEach { if (it.isNew) removeAccount(it.accountId) else ImportUndo.undo(getApplication(), it.importId) }
+        }
     }
 
-    /**
-     * Records evidence for each detected window. If a window with the same label already exists
-     * on the account, it is updated (new append-only snapshot) instead of duplicated.
-     */
-    fun saveDetectedWindows(
-        accountId: String,
-        windows: List<com.demeter.app.data.UsageScreenParser.ParsedWindow>,
-        onDone: () -> Unit = {},
-    ) {
+    /** Saves several limits read from text the person pasted. */
+    fun savePasted(accountId: String, limits: List<UsageScreenParser.ParsedWindow>, onDone: () -> Unit) {
         viewModelScope.launch {
-            val existing = repo.latestWindowsOnce().filter { it.accountId == accountId }
-            windows.forEach { w ->
-                val match = existing.firstOrNull { it.label.equals(w.label, ignoreCase = true) }
-                val capacity = when {
-                    w.exhausted -> CapacityState.Exhausted
-                    w.remainingPercent != null -> CapacityState.Known(w.remainingPercent)
-                    else -> CapacityState.UnknownLimit()
-                }
-                repo.recordEvidence(
-                    accountId = accountId,
-                    windowId = match?.id,
-                    label = w.label,
-                    kind = w.kind,
-                    capacity = capacity,
-                    resetAt = w.resetAt,
-                    duration = w.kind.defaultDuration,
-                    source = SourceType.SCREENSHOT,
-                    note = "Imported from screenshot",
-                    // "Resets on October 31" gave no time: reminders must not claim midnight.
-                    resetTimeShown = w.resetTimeShown,
-                )
-            }
+            val saved = repo.applyImport(accountId, limits, Instant.now(), SourceType.PASTE, ConfirmationState.BULK_CONFIRMED)
             container.reconciler.reconcile("evidence_change")
             UsageWidget.refresh(getApplication())
-            pendingWindows = emptyList()
-            pendingWindowsAccountId = null
+            message.value = if (saved == null) {
+                Message("Demeter already had these numbers.")
+            } else {
+                val name = repo.accounts().first().first { it.id == accountId }.nickname
+                Message("$name updated.", listOf(PickedScreenshots.Saved(saved.importId, accountId, name, isNew = false)))
+            }
             onDone()
         }
-    }
-
-    /** Share-sheet entry: OCR a shared screenshot, then hand off to the Import screen. */
-    fun ingestSharedImage(uri: android.net.Uri, onReady: () -> Unit) {
-        val generation = ++importGeneration
-        viewModelScope.launch {
-            val text = runCatching {
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-                    com.demeter.app.platform.OcrReader.readText(getApplication(), uri)
-                }
-            }.getOrNull().orEmpty()
-            // Drop the result if a newer share (or a clear) superseded this read —
-            // otherwise a slow OCR could attach screenshot A's numbers to share B.
-            if (generation == importGeneration) pendingImport.value = text
-            onReady()
-        }
-    }
-
-    fun clearPendingImport() {
-        importGeneration++
-        pendingImport.value = null
     }
 
     /** Exports all local data as JSON text through the system share sheet. No secrets exist to leak. */
     fun exportData(onReady: (String) -> Unit) {
         viewModelScope.launch {
             val json = org.json.JSONObject().apply {
-                put("app", "Demeter — AI Usage Monitor")
+                put("app", "Demeter")
                 put("exportedAt", Instant.now().toString())
-                put("note", "All values are user-entered evidence, not provider-authoritative numbers.")
+                put("note", "These are the numbers you gave Demeter, not official figures from the providers.")
                 put(
                     "accounts",
                     org.json.JSONArray().also { arr ->
@@ -390,7 +348,7 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
                     },
                 )
             }
-            repo.logEvent(null, null, "export", "Data exported as JSON through the share sheet.")
+            repo.logEvent(null, null, "export", "You exported your data.")
             onReady(json.toString(2))
         }
     }
@@ -418,7 +376,7 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
             }
             captureChanged()
             UsageWidget.refresh(getApplication())
-            repo.logEvent(null, null, "deleted_all", "All local data was deleted at the user's request.")
+            repo.logEvent(null, null, "deleted_all", "You deleted all data.")
             onDone()
         }
     }
@@ -428,14 +386,14 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
     val capture = CaptureSettings(app)
 
     /** Bumped whenever capture settings change, so screens re-read the (unobservable) prefs. */
-    val captureVersion = androidx.compose.runtime.mutableIntStateOf(0)
+    val captureVersion = mutableIntStateOf(0)
 
     private fun captureChanged() {
         captureVersion.intValue++
     }
 
     /** Turns the Screenshot Inbox on for [treeUri]; only screenshots taken from now on count. */
-    fun enableScreenshotInbox(treeUri: android.net.Uri, onResult: (Boolean) -> Unit) {
+    fun enableScreenshotInbox(treeUri: Uri, onResult: (Boolean) -> Unit) {
         val app = getApplication<Application>()
         if (!FolderGrants.persist(app, treeUri)) {
             onResult(false)
@@ -449,7 +407,7 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             repo.logEvent(
                 null, null, "capture_enabled",
-                "Screenshot Inbox on for ${FolderGrants.displayPath(treeUri)}. New usage screenshots update Demeter by themselves.",
+                "Demeter now reads new screenshots in ${FolderGrants.displayPath(treeUri)}.",
             )
         }
         onResult(true)
@@ -471,10 +429,11 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
             }
             CaptureJobs.schedule(app)
             captureChanged()
-            repo.logEvent(null, null, "capture_disabled", "Screenshot Inbox turned off.")
+            repo.logEvent(null, null, "capture_disabled", "Demeter stopped reading new screenshots.")
         }
     }
 
+    /** Off: every screenshot Demeter recognises waits for the person to say yes. */
     fun setAutoApply(enabled: Boolean) {
         capture.autoApply = enabled
         captureChanged()
@@ -485,16 +444,20 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
         captureChanged()
     }
 
+    fun dismissReminderNudge() {
+        capture.reminderNudgeDismissed = true
+        captureChanged()
+    }
+
     /** Only affects windows tracked from now on; existing rules are never touched. */
     fun setAutoReminders(enabled: Boolean) {
         capture.autoReminders = enabled
         captureChanged()
     }
 
-
     // ---- Mac bridge ----
 
-    fun chooseBridgeFolder(treeUri: android.net.Uri) {
+    fun chooseBridgeFolder(treeUri: Uri) {
         val app = getApplication<DemeterApp>()
         if (!FolderGrants.persist(app, treeUri)) return
         capture.bridgeTree?.takeIf { it != treeUri }?.let { FolderGrants.release(app, it) }
@@ -502,7 +465,7 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
         CaptureJobs.schedule(app)
         captureChanged()
         viewModelScope.launch {
-            repo.logEvent(null, null, "bridge_folder", "Watching ${FolderGrants.displayPath(treeUri)} for your Mac's snapshots.")
+            repo.logEvent(null, null, "bridge_folder", "Demeter now reads your Mac's numbers from ${FolderGrants.displayPath(treeUri)}.")
             CapturePass.run(app, "manual")
             captureChanged()
         }
@@ -588,7 +551,7 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
             }
             CaptureJobs.schedule(app)
             captureChanged()
-            repo.logEvent(null, null, "bridge_disabled", "Stopped watching for your Mac.")
+            repo.logEvent(null, null, "bridge_disabled", "Demeter stopped reading your Mac's numbers.")
         }
     }
 
@@ -598,7 +561,7 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val summary = CapturePass.run(app, "manual")
             captureChanged()
-            onDone(summary.describe() ?: "Checked — nothing new.")
+            onDone(summary.describe() ?: "Nothing new.")
         }
     }
 
@@ -625,7 +588,7 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
      * never posted when notifications are off. Same path as the notification action.
      */
     fun undoAutomaticUpdate(importId: String) {
-        viewModelScope.launch { com.demeter.app.platform.capture.ImportUndo.undo(getApplication(), importId) }
+        viewModelScope.launch { ImportUndo.undo(getApplication(), importId) }
     }
 
     /** Applies a reviewed screenshot to [accountId], as confirmed evidence. */
@@ -661,7 +624,7 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
     fun discardPending(pendingId: String) {
         viewModelScope.launch {
             repo.discardPending(pendingId)
-            repo.logEvent(null, null, "import_discarded", "A screenshot waiting in Review was discarded.")
+            repo.logEvent(null, null, "import_discarded", "A screenshot waiting for a look was discarded.")
             clearReviewNotificationIfDone()
         }
     }
@@ -672,13 +635,15 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun logPermissionResult(granted: Boolean) {
+        // A refusal is an answer, so Today doesn't ask again. The bell still says when reminders can't appear.
+        if (!granted) dismissReminderNudge()
         viewModelScope.launch {
             repo.logEvent(
                 null, null, "notification_permission",
                 if (granted) {
-                    "Notification permission granted."
+                    "Notifications were allowed."
                 } else {
-                    "Notification permission denied. Reminders and update notices can't appear until it is allowed in Settings."
+                    "Notifications were not allowed, so reminders can't appear. You can allow them in Android Settings."
                 },
             )
         }

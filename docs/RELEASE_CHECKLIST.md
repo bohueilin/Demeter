@@ -1,7 +1,7 @@
 # Demeter — Google Play Release Checklist
 
-**App:** Demeter — AI Usage Monitor (`com.demeter.app`, minSdk 29, targetSdk 36)
-**Status 2026-12-23 (v2.2.0, versionCode 27):** Phases 1 and 3 are configured: targets Android 16 (required for new apps since 2026-08-31), release build is minified, 64-bit native libraries are 16 KB aligned, and only the two expected permissions remain. The walkthrough in 3.4 has not been repeated on this version. **Blocking:** the upload keystore is not on this Mac (Phase 2), so the bundle is unsigned. **Still to do:** host the privacy policy, new screenshots and feature graphic, decide on the provider logos (see the trademark note in the design addendum §8.3), then Phases 5–9.
+**App:** Demeter: AI Usage Reminder (`com.demeter.app`, minSdk 29, targetSdk 36)
+**Status 2026-12-24 (v2.3.0, versionCode 31):** Phases 1 and 3 are configured: targets Android 16 (required for new apps since 2026-08-31), release build is minified, 64-bit native libraries are 16 KB aligned, and only the two expected permissions remain. The walkthrough in 3.4 was done on the minified build on an emulator. **Blocking:** the upload keystore is not on this Mac (Phase 2), so the bundle is unsigned. **Ready:** privacy policy page, listing text, icon, feature graphic and screenshots (`docs/google-play/`). **Still to do:** decide on the provider logos (see the trademark note in the design addendum §8.3), then Phases 5–9.
 **Module:** `apps/android/app/build.gradle.kts` is the only Gradle file that changes below.
 
 Work through the phases in order. Each phase assumes the previous one is done.
@@ -59,8 +59,9 @@ Work through the phases in order. Each phase assumes the previous one is done.
 - [ ] **3.3 Install on the emulator (or a Pixel):** `adb install -r apps/android/app/build/outputs/apk/release/app-release.apk`. If a debug build is installed, uninstall it first (`adb uninstall com.demeter.app`) — signatures differ.
 - [ ] **3.4 Walk the full loop on the minified build** (this is the R8 smoke test — every step exercises code R8 could have stripped):
   - [ ] Fresh install → onboarding completes without crash.
-  - [ ] Load/enter the sample account data (ChatGPT + Claude accounts with usage) → dashboard renders; Room reads/writes work (a Room R8 break crashes here).
-  - [ ] Create a reminder → notification permission prompt appears contextually (first reminder, not app launch); grant it.
+  - [ ] Tap *See the full example* → Today shows five tools with one in red; Room reads/writes work (a Room R8 break crashes here).
+  - [ ] Add your own tool and choose a real screenshot of its usage page → the numbers appear with Undo (bundled OCR survives R8).
+  - [ ] Tap a bell and pick a day → notification permission prompt appears contextually (first reminder, not app launch); grant it.
   - [ ] Set the reminder near-term, background the app → the reminder notification fires with the expected nickname/percentage text (`ReminderAlarmReceiver` survives R8; it's manifest-registered so it should, but verify).
   - [ ] Reboot the emulator (`adb reboot`) → reminders reschedule (`BootAndTimeReceiver` fires; check with `adb logcat` or a due reminder).
   - [ ] Kill and relaunch the app → all entered data persists.
@@ -74,13 +75,13 @@ Work through the phases in order. Each phase assumes the previous one is done.
 
 ## Phase 5 — Play Console: app setup
 
-- [ ] **5.1 Create the app** in Play Console: name **"Demeter — AI Usage Monitor"**, app (not game), **free**, default language en-US.
+- [ ] **5.1 Create the app** in Play Console: name **"Demeter: AI Usage Reminder"**, app (not game), **free**, default language en-US.
 - [ ] **5.2 Host the privacy policy** at a public URL. Source of truth is `docs/PRIVACY_POLICY.md` — publish it (GitHub Pages / any static host) and paste the URL in **App content → Privacy policy**. The URL must be reachable at review time and cannot be a Google Doc behind auth.
 - [ ] **5.3 Complete the Data safety form** using `docs/google-play/DATA_SAFETY_MAPPING.md` as the answer key (write that mapping doc first if it doesn't exist yet). For this app the truthful answers are: **no data collected, no data shared, no data transmitted off device** — there are no network calls, no accounts, no analytics, no crash SDKs. Do not reflexively check "app activity"; user-entered allowances never leave the device, and Data safety only covers data leaving the device.
 - [ ] **5.4 Content rating questionnaire:** utility/productivity, no user-generated content, no violence/gambling/etc. Expect "Everyone".
 - [ ] **5.5 Target-audience declaration:** 18+ (or 13+ at minimum). Do **not** include children — that triggers Families policy review this app has no reason to enter. Answer "not appealing to children".
 - [ ] **5.6 Ads declaration:** no ads. **News app:** no. **COVID app:** no. **Data deletion:** app is local-only; deletion = uninstall / in-app delete (state this in the form).
-- [ ] **5.7 Store listing:** short + full description (lead with local-only/no-account privacy — it is the differentiator), screenshots from the Pixel emulator (portrait, min 2), 512×512 icon, 1024×500 feature graphic. Use text-only "compatible with ChatGPT/Claude" wording — **no OpenAI/Anthropic/Google logos or implied affiliation** anywhere in listing assets.
+- [ ] **5.7 Store listing:** short + full description (lead with local-only/no-account privacy — it is the differentiator), screenshots from the Pixel emulator (portrait, min 2), 512×512 icon, 1024×500 feature graphic. The texts and pictures are in `docs/google-play/`. **No provider logo in the icon, feature graphic, title or captions, and no implied affiliation.** Screenshots show the app as it is, so they contain logos only if the public version keeps them.
 
 ## Phase 6 — Internal testing first (always)
 

@@ -55,7 +55,7 @@ object ScreenClassifier {
         Signal(Provider.GOOGLE, 3, "google ai pro/ultra", """\bgoogle\s+ai\s+(?:pro|ultra)\b"""),
         Signal(Provider.GOOGLE, 2, "ai pro/ultra", """\bai\s+(?:pro|ultra)\b"""),
         Signal(Provider.GOOGLE, 2, "current usage", """\bcurrent usage\b"""),
-        Signal(Provider.GOOGLE, 2, "updated … ago", """\bupdated\s+(?:just now|\d+\s*(?:mins?|minutes?)\s+ago)\b"""),
+        Signal(Provider.GOOGLE, 2, "updated … ago", """^updated\s+(?:just now|\d+\s*(?:mins?|minutes?)\s+ago)\b"""),
         Signal(Provider.PERPLEXITY, 3, "perplexity", """\bperplexity\b"""),
         Signal(Provider.PERPLEXITY, 2, "included in pro", """\bincluded in pro\b"""),
         Signal(Provider.PERPLEXITY, 2, "computer usage", """\bcomputer usage\b|^computer$"""),
@@ -79,35 +79,21 @@ object ScreenClassifier {
         """\bresets?\b|\b(?:usage|weekly|daily|monthly|session|\d+[\s-]*hours?)\s+(?:usage\s+)?limits?\b""",
         RegexOption.IGNORE_CASE,
     )
-    // Text only Demeter's own screens show: its name, buttons and reminder state, the import
-    // review's "84% used · 16% left", and its compact spans ("· in 58m", "Updated 3d ago").
-    // Review shows the very numbers Demeter refused to apply, so its title, card header
-    // ("Usage as of 3m ago"), buttons and row joiner ("16% left · resets …") all count. The
-    // joiner still matches when OCR drops the bullet, the colon, or the small "·" itself
-    // (or reads it as "-"). Codex's terminal "62% left (resets 15:50)" is not matched.
+    // Words only Demeter's own pages, widget and reminders show. Every one of them that has a
+    // number has at least one of these: read back in, an old number would pass for a new one.
     private val DEMETER_OWN = Regex(
-        """\bdemeter\b|^(?:import|save) \d+ windows?$|\bupdate usage\b|\badd window\b|\breminders (?:on|off|blocked)\b|""" +
-            """\d% used\s*[·•.]\s*\d{1,3}% left|(?:^|[·•.]\s*)in \d+[dhm]\b|\bupdated \d+[dhm]\b|""" +
-            """\breview \d* ?screenshots?\b|^usage as of (?:just now|\d+[dhm]\b)|\bshow all accounts\b|\bsuggested next\b|\ba day uses it all\b|\breset is set when you first use it\b|\badd as new \w+ account\b|""" +
-            """(?:\d% left|\bused up|\bremaining not shown)\s*[·•.\-–]?\s*(?:resets\b|no reset time read\b)""",
+        """\bdemeter\b|^use (?:.+ )?next$|\b(?:add|update) my numbers\b|\babout \d+% a day until then\b|\bneeds a new number\b|""" +
+            // "Screenshot 25 min ago", "From your Mac just now", "checked 9:14 AM", "checked Nov 24"
+            """\b(?:screenshot|typed in|pasted|from your mac|checked) (?:just now|yesterday|[a-z]{3} \d|\d)|""" +
+            """^is this right\b|\bit doesn.?t say\b|^remind me anyway$|^what it would say now$|\bupdated from your\b|""" +
+            // A reminder cut short: "ChatGPT: 55% left · resets in 23h", "You had 72%"
+            """: \d{1,3}% left[^\w(]+resets\b|\byou had(?: \d|$)""",
         RegexOption.IGNORE_CASE,
     )
-    // The widget's age line ("as of 9:14 AM", "as of Nov 24", or before the figure on a one-line
-    // row) and its stale-row line. Its "Demeter" title can be cut short on a narrow widget, and
-    // these are then the only sign whose numbers they are. They count only when no app's own
-    // usage-screen phrase is on screen, so a provider page that says "as of" is still read.
-    private val WIDGET_OWN = Regex(
-        """^as of (?:\d{1,2}:\d{2}|[a-z]{3,9}\.? \d{1,2}\b)|\breset passed\s*[·•.\-–]?\s*check usage\b""",
-        RegexOption.IGNORE_CASE,
-    )
-    private val USAGE_PHRASES = SIGNALS.filter { it.weight == 2 }
 
     fun classify(lines: List<OcrLine>): Result {
         val texts = lines.map { it.text.trim() }.filter { it.isNotEmpty() }
-        val own = texts.firstOrNull { DEMETER_OWN.containsMatchIn(it) }
-            ?: texts.firstOrNull { WIDGET_OWN.containsMatchIn(it) }
-                ?.takeIf { texts.none { t -> USAGE_PHRASES.any { it.regex.containsMatchIn(t) } } }
-        own?.let { return Result(null, Confidence.LOW, false, listOf("Demeter's own screen: $it")) }
+        texts.firstOrNull(DEMETER_OWN::containsMatchIn)?.let { return Result(null, Confidence.LOW, false, listOf("Demeter's own screen: $it")) }
         val signals = mutableListOf<String>()
 
         val figure = texts.firstOrNull { USAGE_FIGURE.containsMatchIn(it) }

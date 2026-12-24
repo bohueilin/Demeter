@@ -8,12 +8,12 @@ import java.time.Instant
  */
 enum class EvidencePolicy(val displayLabel: String, val description: String) {
     CURRENT_ONLY(
-        "Current data only",
-        "Remind only when your data is fresh enough to trust. If it is too old, Demeter stays silent instead of guessing.",
+        "Stay quiet",
+        "No reminder when the number may be out of date.",
     ),
     LAST_KNOWN(
-        "Use last known data",
-        "Remind using your most recent update, and say how old it is.",
+        "Remind me anyway",
+        "The reminder says how old the number is.",
     ),
 }
 

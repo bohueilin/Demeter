@@ -4,14 +4,12 @@ import com.demeter.app.data.ReminderDao
 import com.demeter.app.data.ReminderEventEntity
 import com.demeter.app.data.ReminderRuleEntity
 import com.demeter.app.data.ScheduledReminderEntity
-import com.demeter.app.platform.Reconciler
 import com.demeter.app.platform.claim
 import com.demeter.app.platform.supersededWarnings
 import com.demeter.domain.reminder.PlannedTrigger
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -75,13 +73,6 @@ class ReconcilerTest {
         assertTrue(supersededWarnings(listOf(entry(3, 1440))).isEmpty())
     }
 
-    @Test
-    fun `routine passes add nothing to the audit trail unless they change a schedule`() {
-        assertTrue(Reconciler.QUIET_REASONS.containsAll(listOf("app_launch", "app_open", "new_image", "delivery", "inbox")))
-        // The user asked for this pass, so it is always reported.
-        assertFalse("manual" in Reconciler.QUIET_REASONS)
-    }
-
     /** Mirrors the scheduled_reminders table: a unique logicalId, IGNORE on conflict. */
     private class FakeReminderDao : ReminderDao {
         val rows = mutableListOf<ScheduledReminderEntity>()
@@ -120,8 +111,8 @@ class ReconcilerTest {
         override suspend fun scheduledByRequestCode(requestCode: Long): ScheduledReminderEntity? = error("unused")
         override suspend fun retimeScheduled(requestCode: Long, triggerAt: Long, shiftedFrom: Long?) = error("unused")
         override fun scheduledForAccount(accountId: String): Flow<List<ScheduledReminderEntity>> = error("unused")
-        override fun nextScheduledForAccount(accountId: String): Flow<ScheduledReminderEntity?> = error("unused")
         override suspend fun insertEvent(event: ReminderEventEntity) = error("unused")
+        override suspend fun deleteEventsForAccount(accountId: String) = error("unused")
         override fun events(): Flow<List<ReminderEventEntity>> = error("unused")
         override fun eventsForAccount(accountId: String): Flow<List<ReminderEventEntity>> = error("unused")
     }

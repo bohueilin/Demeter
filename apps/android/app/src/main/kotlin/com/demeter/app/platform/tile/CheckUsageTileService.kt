@@ -19,9 +19,9 @@ import kotlinx.coroutines.withContext
 import java.time.Instant
 
 /**
- * Quick Settings "Check usage": one tap opens the usage page of whichever account Demeter
- * knows least about right now (oldest evidence, or a reset that has passed). With the
- * Screenshot Inbox on, a screenshot there is the whole update.
+ * Quick Settings "Check usage": one tap opens the usage page of the tool Demeter knows least
+ * about right now (the oldest number, or one from before a reset). With automatic updates on, a
+ * screenshot there is the whole update.
  */
 class CheckUsageTileService : TileService() {
 
@@ -56,7 +56,7 @@ class CheckUsageTileService : TileService() {
             val detail = pick?.let { acct ->
                 val w = headlineWindow(windows[acct.id].orEmpty())
                 if (w == null) acct.nickname else "${acct.nickname} · ${TimeFormat.agoPhrase(w.observedAt, now)}"
-            } ?: "No accounts yet"
+            } ?: "No tools yet"
             withContext(Dispatchers.Main) {
                 // Quick Settings also opens over the lock screen. Like the notifications, the tile
                 // keeps the nickname off it; the panel calls this again when it next opens unlocked.

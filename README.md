@@ -4,14 +4,11 @@
 
 <h1 align="center">Demeter</h1>
 
-<p align="center"><strong>Know what remains. Use it before it resets.</strong></p>
+<p align="center"><strong>Use it before it resets.</strong></p>
 
 <p align="center">
-  A local-first Android app that tracks your <b>ChatGPT</b>, <b>Claude</b>, <b>Gemini</b>,
-  <b>Perplexity</b>, and <b>Muse</b> subscription usage allowances — showing what capacity is left,
-  when it resets, and reminding you before it slips away. It keeps itself current from your
-  screenshots and your Mac, every number traces back to real evidence, and nothing ever leaves
-  your device.
+  You pay for a few AI tools. Each one gives you an amount to use, and it resets on a schedule.<br>
+  Demeter is a small Android helper that shows <b>which one to use next</b>.
 </p>
 
 <p align="center">
@@ -20,8 +17,25 @@
   <img alt="language" src="https://img.shields.io/badge/Kotlin-2.0-7F52FF?logo=kotlin&logoColor=white">
   <img alt="ui" src="https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4">
   <img alt="network" src="https://img.shields.io/badge/network-none-brightgreen">
-  <img alt="tests" src="https://img.shields.io/badge/tests-25%20passing-brightgreen">
+  <img alt="tests" src="https://img.shields.io/badge/tests-286%20passing-brightgreen">
 </p>
+
+---
+
+## How to use it
+
+1. **Open a tool's usage page.** Demeter has the link for ChatGPT, Claude, Gemini, Muse and Perplexity.
+2. **Take a screenshot and choose it in Demeter.** It reads what's left and when it resets, on your phone.
+3. **Use the one in red.** It has the most left for how soon it resets.
+
+<p align="center">
+  <img src="docs/screenshots/today.png" alt="Today: the tool to use next in red, the others below" width="270">
+  &nbsp;
+  <img src="docs/screenshots/update.png" alt="Update my numbers: three steps" width="270">
+  &nbsp;
+  <img src="docs/screenshots/reminder.png" alt="Reminders: 3, 2 or 1 day before, or at the reset" width="270">
+</p>
+<p align="center"><i>Example numbers.</i></p>
 
 ---
 
@@ -29,8 +43,8 @@
 
 In Greek myth, **Demeter** is the goddess of the harvest — she who knows the seasons, tends what
 grows, and gathers the yield *before it is lost*. Your AI subscription behaves the same way:
-allowances accumulate and **reset on a cycle**, and whatever you don't use before the reset is
-simply gone.
+each allowance **resets on a cycle**, and what you don't use before then usually doesn't carry
+over.
 
 Demeter (the app) helps you harvest what you're already paying for:
 
@@ -45,69 +59,27 @@ Demeter (the app) helps you harvest what you're already paying for:
 > The defining constraint: **there is no public API for consumer-plan usage.** OpenAI and Anthropic
 > don't expose your ChatGPT Plus / Claude Pro-Max allowance to third parties, and scraping their apps
 > is against their terms. So Demeter is built around a different promise — *truth over false
-> precision.* You supply the evidence; the app is honest about what it knows and how fresh it is.
+> precision.* You supply the numbers; the app is honest about what it knows and how fresh it is.
 
 ---
 
 ## What it does
 
-- **🌾 One glanceable dashboard.** Each account leads with its **weekly budget** — the number you
-  actually plan around — showing a status-colored ring, the full reset date and countdown, and a
-  compact note for the rest (`Fable only 92% left · Current session 8% left`). State is orthogonal:
-  *healthy / use-soon / urgent* is separate from *fresh / stale*, so a card can truthfully say
-  "60% left" **and** "last updated 2 days ago."
-- **📸 Import from a screenshot.** Snap your provider's usage screen and Demeter reads it with
-  **on-device OCR** — parsing multi-window screens (Claude's session/weekly/model limits, ChatGPT's
-  weekly limit + reset checkpoints, Gemini's current-usage + weekly limit) into separate, editable
-  windows. You can also paste the text or enter values by hand.
-- **🔁 Resets that renew themselves.** Claude's weekly limit resets at a fixed time each week, so
-  one capture is enough: Demeter projects every following week — labelled *projected*, never
-  carrying last week's percentage — and your reminders keep renewing. For Gemini and Muse it
-  learns the same rhythm after a few observed weeks. Codex resets are read, never guessed.
-- **📥 Screenshot Inbox (opt-in).** Take a screenshot of any usage page and Demeter notices,
-  reads it on this phone, and updates the right account by itself — dated by the screen's own
-  "Updated …" time, and undoable from its notification or from **Recent updates from
-  screenshots** for as long as its reading is still on screen. Anything it isn't sure about waits
-  in **Review** for one tap (only that provider's accounts are offered). Screenshots of anything
-  else — Demeter's own screens included — leave nothing behind but a keyed hash. Reminder
-  notifications and a Quick Settings tile jump straight to the usage page, so a full update is
-  one tap and one screenshot.
-- **💻 Mac bridge (optional).** A small read-only helper on your Mac asks Codex for its own usage
-  report and hands Demeter a **signed** snapshot (over USB or Wi-Fi debugging) — exact reset
-  times and remaining capacity with no typing at all. It never touches passwords or tokens; see
-  [`apps/bridge`](apps/bridge/README.md).
-- **🔔 Truthful reminders.** Best-effort local reminders before each reset, with lead times from
-  **7 days down to 1 hour**, plus an optional **"at reset"** notice when an allowance is back. A
-  reminder based on stale data says so ("you had 60% left as of 2d ago") instead of pretending
-  it's live. The common leads — **3d / 2d / 1d before** and **at reset** — arm straight from a
-  card's bell, multi-select, no setup screen needed. New weekly and monthly windows get **1 day
-  before + at reset automatically** (a Settings switch; your own rules are never touched). A
-  reset the screen gave only as a day ("resets on October 31") is never announced at midnight.
-- **🏠 Widget.** A home-screen summary of what remains on every account, with absolute reset times
-  so it never shows a countdown that has quietly gone stale. Every figure carries its age, a
-  passed reset reads **Reset** instead of last cycle's number, and it redraws itself at the reset.
-- **⧉ Compare view.** A stacked two-pane dashboard — Claude on top, ChatGPT below — each with its
-  ring, reset and reminder state. Native panes, deliberately **not** embedded web views (see below).
-- **↗ One-tap hand-off.** Jump straight into the official ChatGPT or Claude app (or your browser)
-  from any card. Android opens it, so Demeter still needs no network permission.
-- **✉️ Email reminders (opt-in).** Reminder notifications can show an **Email** button that opens a
-  pre-filled draft in your mail app — handy for keeping an archived copy in your inbox and reading
-  it on desktop. Demeter never sends mail itself (see the caveat below).
-- **🗂️ Multiple providers & accounts.** Track ChatGPT, Claude, Gemini, Perplexity, and Muse
-  accounts side by side, each with its own windows and reminder rules.
-
----
-
-## Screens
-
-<p align="center">
-  <img src="docs/screenshots/today.png" alt="Today dashboard" width="270">
-  &nbsp;
-  <img src="docs/screenshots/compare.png" alt="Compare view" width="270">
-  &nbsp;
-  <img src="docs/screenshots/email.png" alt="Email reminder settings" width="270">
-</p>
-<p align="center"><i>Today · Compare (Claude over ChatGPT) · Email reminder settings — shown with sample data.</i></p>
+- **One answer on top.** The red card is the tool to use next, with what's left, when it resets and
+  about how much you can use a day. The others follow in order, one line each. Perplexity is listed
+  last and never ranked.
+- **Update by screenshot.** Choose one or several pictures, or share them to Demeter. It works out which
+  tool each one shows, reads it with **on-device OCR**, and dates the numbers by the picture. If it isn't
+  sure, it asks *"Is this right?"*. You can also type the numbers in.
+- **Even fewer steps (optional).** Turn on *Read new screenshots* and choose your screenshots folder once.
+  From then on, taking the screenshot is enough. Every update can be undone.
+- **Honest numbers.** Each one shows its age. After a reset Demeter says *"Needs a new number"* instead of
+  guessing. Claude's weekly reset time is fixed, so its reminders keep going from week to week.
+- **Reminders.** 3, 2 or 1 day before a reset, or at the reset, from the bell beside each tool. Android may
+  deliver them a little late. A reminder can also open a ready-made draft in your mail app.
+- **Widget and Quick Settings tile.** What's left on your home screen, and one tap to a usage page.
+- **Mac helper (optional).** If you use the command-line tools, a small read-only helper on your Mac sends
+  their numbers to your phone. See [`apps/bridge`](apps/bridge/README.md).
 
 ---
 
@@ -122,21 +94,17 @@ Demeter's privacy isn't a toggle you trust — it's enforced by what the app **s
 - **On-device OCR.** Screenshot recognition uses a **bundled** ML Kit model that ships inside the
   APK — no cloud call, no model download. The image is read once and never stored.
 - **Locked down by default.** Backups/device-transfer excluded, notifications hide their details on
-  the lock screen, and an optional **Privacy Mode** applies `FLAG_SECURE` (blocks screenshots and
+  the lock screen, and an optional **Hide Demeter in recent apps** setting applies `FLAG_SECURE` (blocks screenshots and
   redacts the app in the recents switcher).
 - **Your data, your call.** Everything lives in a local database you can **export** (JSON) or
-  **delete** (one tap wipes every account, window, and reminder, and cancels all alarms).
+  **delete** (Settings → Delete all data wipes every tool, number and reminder).
 - **Email is a hand-off, not a send.** The optional email reminder builds a `mailto:` draft and lets
   *your* mail app do the sending. Demeter opens no sockets and holds no mail credentials. The honest
   trade-off: **you tap Send** — it can never fire unattended. Truly automatic email would need a
   server or Gmail API access, i.e. network + credentials, which is exactly what this app refuses.
-- **Automatic capture adds no permission.** The Screenshot Inbox reads only the one folder you pick
-  in Android's own folder picker — no storage or media permission — and each image is read once,
-  on-device, then forgotten. The Mac bridge's snapshots are signed with a key you pair by
-  comparing a fingerprint, and carry only percentages and reset times.
-- **Compare is native, not a browser.** Showing both providers side by side could have been two
-  embedded web views. That would have required `INTERNET`, an in-app provider login, and would sit
-  against both providers' terms — so the panes are rendered from your own local data instead.
+- **Reading new screenshots adds no permission.** Demeter reads only the one folder you pick in Android's own
+  folder picker, and each picture once, on your phone. The Mac helper's updates are signed with a key you
+  pair by comparing a fingerprint, and carry only percentages and reset times.
 
 The only two permissions the app requests: `POST_NOTIFICATIONS` (asked contextually, only when you
 enable a reminder) and `RECEIVE_BOOT_COMPLETED` (to reschedule reminders after a reboot).
@@ -148,7 +116,7 @@ enable a reminder) and `RECEIVE_BOOT_COMPLETED` (to reschedule reminders after a
 ```
 Screenshot / paste / manual  ──▶  on-device OCR + parser  ──▶  append-only evidence (Room)
                                                                        │
-      status ring · reset countdown · freshness  ◀── dashboard ◀───────┤
+      use next · what is left · checked when  ◀── Today ◀──────────────┤
                                                                        │
       inexact AlarmManager  ◀── reconciler ◀── reminder policy (pure) ◀─┘
                     │
@@ -169,11 +137,11 @@ clock/timezone change.
 - **Kotlin · Jetpack Compose · Material 3** with a pinned brand palette (status colors stay correct
   regardless of dynamic theming).
 - **Pure-JVM `:domain` module** — reminder policy, dashboard policy, and models compile *without*
-  Android, so the logic is unit-testable against a fake clock. **16 tests.**
+  Android, so the logic is unit-testable against a fake clock.
 - **`:app` module** — Room (append-only evidence, derived reminder state), on-device OCR
   (`OcrReader` + `UsageScreenParser`), platform integration (AlarmManager, notifications, boot
-  repair), and the Compose UI. The multi-provider screenshot parser has **9 tests** replaying real
-  Claude and ChatGPT usage screens.
+  repair), and the Compose UI. The tests replay real usage screens from the
+  supported tools.
 
 ```
 apps/android/
@@ -186,7 +154,7 @@ docs/          # privacy policy, security, Google Play data-safety mapping, rele
 
 ## Build & run
 
-Requires JDK 21 and the Android SDK (compileSdk 35).
+Requires JDK 17 or newer and the Android SDK (compileSdk 36).
 
 ```bash
 cd apps/android
@@ -229,16 +197,16 @@ Aspirational directions for the identity and the roadmap:
 Concrete near-term product roadmap for *this* app lives in [`plans/`](plans/) and the
 [design addendum](Demeter_PRD_v2.2_Design_Revision_Addendum.md): screenshot-OCR polish, optional
 email reminders (which would require opt-in cloud + network, deliberately deferred), and a
-user-hosted "bridge" for the org-tier usage APIs that *do* exist.
+user-hosted helper for the org-tier usage APIs that *do* exist.
 
 ---
 
 ## Disclaimer
 
 Demeter is an **independent** app and is **not affiliated with, endorsed by, or sponsored by OpenAI,
-Anthropic, or Google.** Provider names and logos are used only to identify which service an account
-belongs to. Every usage figure in the app is **your own entered evidence**, not a
-provider-authoritative number, and reminders are planning aids, not guarantees.
+Anthropic, Google, Perplexity, or Meta.** Provider names and logos are used only to identify which service an account
+belongs to. Every number in the app **comes from you**: from your screenshots, from what you type in, or
+from your own Mac. None is an official balance, and reminders are planning aids, not guarantees.
 
 ---
 

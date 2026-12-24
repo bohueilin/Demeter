@@ -23,12 +23,6 @@ class Reconciler(
 ) {
 
     internal companion object {
-        /**
-         * Routine passes that only log when they actually changed a schedule. Opening the app
-         * and every saved image run one, so logging each would push real deliveries out of view.
-         */
-        val QUIET_REASONS = setOf("app_launch", "app_open", "delivery", "maintenance", "inbox", "new_image")
-
         /** Matches the domain's limit: an at-reset notice more than 12h late is dropped. */
         val AT_RESET_NOTICE_LIMIT: Duration = Duration.ofHours(12)
 
@@ -58,8 +52,6 @@ class Reconciler(
         val active = dao.activeScheduled()
         val activeByLogical = active.associateBy { it.logicalId }
 
-        var scheduled = 0
-        var cancelled = 0
         val liveRules = rules.filter { it.enabled }.associateBy { it.id }
 
         // Schedules no longer desired (rule change, reset moved, window gone) are cancelled —
@@ -92,7 +84,6 @@ class Reconciler(
             } else {
                 dao.updateScheduledState(entry.requestCode, "CANCELLED", "superseded by $reason", null)
             }
-            cancelled++
         }
 
         // Create + arm new desired schedules; re-arm surviving ones (boot wipes alarms,
@@ -110,7 +101,6 @@ class Reconciler(
             }
             val requestCode = dao.claim(trigger) ?: continue
             alarmScheduler.schedule(requestCode, trigger.triggerAt)
-            scheduled++
             if (trigger.shiftedFrom != null) {
                 repo.logEvent(
                     trigger.accountId, trigger.windowId, "quiet_hours_shift",
@@ -120,17 +110,10 @@ class Reconciler(
                             "(${TimeFormat.untilPhrase(trigger.triggerAt, now)})."
                     } else {
                         "A reminder was moved out of quiet hours to " +
-                            "${TimeFormat.span(Duration.between(trigger.triggerAt, trigger.resetAt))} before reset."
+                            "${TimeFormat.span(Duration.between(trigger.triggerAt, trigger.resetAt))} before the reset."
                     },
                 )
             }
-        }
-
-        if (scheduled > 0 || cancelled > 0 || reason !in QUIET_REASONS) {
-            repo.logEvent(
-                null, null, "reconciled",
-                "Schedules repaired ($reason): $scheduled created, $cancelled cancelled, ${desired.size} active.",
-            )
         }
     }
 }

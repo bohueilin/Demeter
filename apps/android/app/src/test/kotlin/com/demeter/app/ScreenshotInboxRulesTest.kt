@@ -40,7 +40,7 @@ class ScreenshotInboxRulesTest {
     @Test
     fun `a row label that is a sentence is dropped and never quoted in the reason`() {
         val c = ScreenImporter.analyze(Screens.claudeChat, at, utc)!!
-        assertEquals("A row label looked like a sentence or a number, not a usage row.", c.needsReviewBecause)
+        assertEquals("Some of the text didn't read like a limit.", c.needsReviewBecause)
         assertTrue(ScreenImporter.forReview(c.windows).isEmpty())
     }
 
@@ -108,6 +108,8 @@ class ScreenshotInboxRulesTest {
         assertFalse(capture.changedLater)
         // Other makers' names: "Screenshot_2026-11-30-10-00-00-123_com.android.chrome.jpg".
         assertEquals(tenAm, ScreenImporter.captureOf("Screenshot_2026-11-30-10-00-00-123_com.x.jpg", saved, null, local).at)
+        // Pixel cameras name photos in UTC.
+        assertEquals(tenAm, ScreenImporter.captureOf("PXL_20261130_180000123.jpg", saved, null, local).at)
     }
 
     @Test

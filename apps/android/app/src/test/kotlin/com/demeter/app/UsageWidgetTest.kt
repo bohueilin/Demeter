@@ -1,6 +1,5 @@
 package com.demeter.app
 
-import com.demeter.app.platform.TimeFormat
 import com.demeter.app.platform.widget.UsageWidget
 import com.demeter.domain.model.CadenceBasis
 import com.demeter.domain.model.CapacityState
@@ -47,47 +46,40 @@ class UsageWidgetTest {
 
     // --- What a row says ---
 
+    private fun describe(w: UsageWindow?, waiting: UsageWindow? = null) = UsageWidget.describe(w, waiting, now, la)
+
     @Test
     fun aDateOnlyResetShowsTheDayWithoutAClockTime() {
         // Muse gave only "October 31", stored as local midnight: the widget must not say 12:00 AM.
         val museReset = Instant.parse("2026-10-31T07:00:00Z")
-        assertEquals("Resets Sat", UsageWidget.describe(account("a"), window("a", resetAt = museReset), now, la).reset)
+        assertEquals("Resets Sat", describe(window("a", resetAt = museReset).copy(resetTimeShown = false)).reset)
 
         val farOff = Instant.parse("2026-11-12T08:00:00Z") // Nov 12 midnight PST
-        assertEquals("Resets Nov 12", UsageWidget.describe(account("a"), window("a", resetAt = farOff), now, la).reset)
-    }
-
-    @Test
-    fun aDateOnlyResetFollowsTheAppsRule() {
-        // TimeFormat.resetLabel treats any reset within midnight's minute as date-only; the
-        // widget must not show "12:00 AM" for the same reset the app shows as a bare date.
-        val justAfterMidnight = Instant.parse("2026-10-31T07:00:30Z") // Sat Oct 31, 00:00:30 PDT
-        assertFalse(TimeFormat.resetLabel(justAfterMidnight, la).contains(":"))
-        assertEquals("Resets Sat", UsageWidget.describe(account("a"), window("a", resetAt = justAfterMidnight), now, la).reset)
+        assertEquals("Resets Nov 12", describe(window("a", resetAt = farOff).copy(resetTimeShown = false)).reset)
     }
 
     @Test
     fun aResetWithATimeKeepsIt() {
         val thu = Instant.parse("2026-10-29T18:00:00Z") // Thu Oct 29, 11:00 AM PDT
-        assertEquals("Resets Thu 11:00 AM", UsageWidget.describe(account("a"), window("a", resetAt = thu), now, la).reset)
+        assertEquals("Resets Thu 11:00 AM", describe(window("a", resetAt = thu)).reset)
     }
 
     @Test
     fun theEvidenceAgeIsItsOwnLineUnderTheValue() {
         val observed = Instant.parse("2026-10-27T16:14:00Z") // 9:14 AM PDT
-        val row = UsageWidget.describe(account("a"), window("a", observedAt = observed), now, la)
+        val row = describe(window("a", observedAt = observed))
         assertEquals("42% left", row.value)
-        assertEquals("as of 9:14 AM", row.age)
-        assertFalse(row.reset, "as of" in row.reset)
+        assertEquals("checked 9:14 AM", row.age)
+        assertFalse(row.reset, "checked" in row.reset)
 
-        val lastWeek = UsageWidget.describe(account("a"), window("a", observedAt = now.minus(Duration.ofDays(7))), now, la)
-        assertEquals("as of Oct 20", lastWeek.age)
+        val lastWeek = describe(window("a", observedAt = now.minus(Duration.ofDays(7))))
+        assertEquals("checked Oct 20", lastWeek.age)
     }
 
     @Test
     fun aPassedResetNeverShowsLastCyclesFigure() {
-        val row = UsageWidget.describe(account("a"), window("a", resetAt = now.minus(Duration.ofHours(2))), now, la)
-        assertEquals(UsageWidget.RowText("—", "Needs a new reading", ""), row)
+        val row = describe(window("a", resetAt = now.minus(Duration.ofHours(2))))
+        assertEquals(UsageWidget.RowText("—", "Needs a new number", ""), row)
     }
 
     @Test
@@ -97,7 +89,7 @@ class UsageWidgetTest {
         val live = window("g", resetAt = null).copy(id = "anti", label = "Antigravity weekly")
         assertEquals("anti", com.demeter.app.ui.screens.leadWindow(listOf(expired, live), now, la)?.id)
         assertEquals("app", com.demeter.app.ui.screens.leadWindow(listOf(expired), now, la)?.id)
-        assertEquals("Reset is set when you first use it", UsageWidget.describe(account("g"), live, now, la).reset)
+        assertEquals("Starts when you first use it", describe(live).reset)
     }
 
     @Test
@@ -142,9 +134,25 @@ class UsageWidgetTest {
             capacity = CapacityState.UnknownLimit("not observed this cycle"),
             projection = Projection(now.minus(Duration.ofDays(1)), 1, CadenceBasis.VENDOR_DOCUMENTED),
         )
-        val row = UsageWidget.describe(account("a"), projected, now, la)
-        assertEquals("New cycle", row.value)
-        assertEquals("projected", row.age)
+        val row = describe(projected)
+        assertEquals(UsageWidget.RowText("—", "Needs a new number", ""), row)
+        assertEquals(UsageWidget.RowText("—", "No numbers yet", ""), describe(null))
+    }
+
+    @Test
+    fun aUsedUpLimitSaysWhenItIsBack() {
+        val thu = Instant.parse("2026-10-29T18:00:00Z") // Thu Oct 29, 11:00 AM PDT
+        val usedUp = describe(window("a", CapacityState.Exhausted, resetAt = thu))
+        assertEquals("Used up" to "Back Thu 11:00 AM", usedUp.value to usedUp.reset)
+
+        // Plenty left this week, but nothing can be used until the 5-hour limit is back.
+        val fiveHour = window("a", CapacityState.Exhausted, resetAt = now.plus(Duration.ofMinutes(91)))
+            .copy(id = "s", kind = WindowKind.SESSION)
+        val paused = describe(window("a"), waiting = fiveHour)
+        assertEquals("42% left" to "Paused until 1:31 PM", paused.value to paused.reset)
+        // Typed in as "tomorrow": the day, never a made-up midnight.
+        val byDate = fiveHour.copy(resetAt = Instant.parse("2026-10-28T07:00:00Z"), resetTimeShown = false)
+        assertEquals("Paused until Wed", describe(window("a"), waiting = byDate).reset)
     }
 
     // --- Which accounts get a row ---
@@ -166,35 +174,49 @@ class UsageWidgetTest {
         )
     }
 
+    private fun fit(heightDp: Int, fontScale: Float = 1f, accounts: Int = 15, widthDp: Int = 380) =
+        UsageWidget.fit(widthDp, heightDp, fontScale, accounts)
+
     @Test
     fun rowsFitTheWidgetsHeight() {
         // Two cells (the default, and the smallest allowed): one full row.
-        assertEquals(UsageWidget.Fit(1, compact = false), UsageWidget.fit(heightDp = 110, fontScale = 1f, accounts = 5))
-        assertEquals(UsageWidget.Fit(1, compact = false), UsageWidget.fit(heightDp = 110, fontScale = 1f, accounts = 1))
+        assertEquals(UsageWidget.Fit(1, compact = false, logo = true), fit(110, accounts = 5))
+        assertEquals(UsageWidget.Fit(1, compact = false, logo = true), fit(110, accounts = 1))
         // Taller: as many as fit, fewer when the text is larger.
-        assertEquals(4, UsageWidget.fit(heightDp = 250, fontScale = 1f, accounts = 15).rows)
-        assertEquals(3, UsageWidget.fit(heightDp = 250, fontScale = 1.3f, accounts = 15).rows)
-        assertEquals(3, UsageWidget.fit(heightDp = 250, fontScale = 1f, accounts = 3).rows)
-        assertEquals(0, UsageWidget.fit(heightDp = 250, fontScale = 1f, accounts = 0).rows)
+        assertEquals(4, fit(250).rows)
+        assertEquals(3, fit(250, fontScale = 1.3f).rows)
+        assertEquals(3, fit(250, accounts = 3).rows)
+        assertEquals(0, fit(250, accounts = 0).rows)
+    }
+
+    @Test
+    fun aNarrowWidgetGivesUpTheLogoBeforeTheResetTime() {
+        assertEquals(UsageWidget.Fit(4, compact = false, logo = true), fit(250, widthDp = 300))
+        assertEquals(UsageWidget.Fit(4, compact = false, logo = false), fit(250, widthDp = 260))
+        // Narrower, or in larger text, the reset takes two lines, so fewer rows fit.
+        assertEquals(UsageWidget.Fit(3, compact = false, logo = false), fit(250, widthDp = 220))
+        assertEquals(UsageWidget.Fit(2, compact = false, logo = false), fit(250, fontScale = 1.3f, widthDp = 300))
     }
 
     @Test
     fun aShortWidgetAtLargeTextNeverCutsAFiguresAge() {
         // At 1.3x a full row still fits 110dp once "+N more" no longer needs a line of its own.
-        assertEquals(UsageWidget.Fit(1, compact = false), UsageWidget.fit(heightDp = 110, fontScale = 1.3f, accounts = 3))
+        assertEquals(UsageWidget.Fit(1, compact = false, logo = true), fit(110, fontScale = 1.3f, accounts = 3))
+        // Above that the reset may take two lines, so rows are taller: one in the usual 220dp.
+        assertEquals(UsageWidget.Fit(1, compact = false, logo = false), fit(220, fontScale = 2f, accounts = 3))
         // At 1.8x and 2x a two-line row (figure over its age) would be cut at the age: the top
         // account gets a one-line row instead.
-        assertEquals(UsageWidget.Fit(1, compact = true), UsageWidget.fit(heightDp = 110, fontScale = 1.8f, accounts = 3))
-        assertEquals(UsageWidget.Fit(1, compact = true), UsageWidget.fit(heightDp = 117, fontScale = 2f, accounts = 1))
-        assertEquals(UsageWidget.Fit(0, compact = false), UsageWidget.fit(heightDp = 110, fontScale = 2f, accounts = 0))
+        assertEquals(UsageWidget.Fit(1, compact = true, logo = false), fit(110, fontScale = 1.8f, accounts = 3))
+        assertEquals(UsageWidget.Fit(1, compact = true, logo = false), fit(117, fontScale = 2f, accounts = 1))
+        assertEquals(0, fit(110, fontScale = 2f, accounts = 0).rows)
     }
 
     @Test
     fun aOneLineRowPutsTheAgeBeforeTheFigure() {
         // A line too narrow for both drops the figure (kept in one piece), never its age.
-        val row = UsageWidget.RowText("42% left", "Resets Thu 11:00 AM", "as of 9:14 AM")
-        assertEquals("as of 9:14 AM · 42%\u00A0left", UsageWidget.compactText(row))
-        assertEquals("—", UsageWidget.compactText(UsageWidget.RowText("—", "No reset time", "")))
+        val row = UsageWidget.RowText("42% left", "Resets Thu 11:00 AM", "checked 9:14 AM")
+        assertEquals("checked 9:14 AM · 42%\u00A0left", UsageWidget.compactText(row))
+        assertEquals("—", UsageWidget.compactText(UsageWidget.RowText("—", "No reset time yet", "")))
     }
 
     @Test
@@ -204,8 +226,8 @@ class UsageWidgetTest {
         val sizes = UsageWidget.heights(minHeightDp = 117, maxHeightDp = 220)
         assertEquals(117, sizes.landscapeDp)
         assertEquals(220, sizes.portraitDp)
-        assertEquals(1, UsageWidget.fit(sizes.landscapeDp, fontScale = 1f, accounts = 2).rows)
-        assertEquals(2, UsageWidget.fit(sizes.portraitDp, fontScale = 1f, accounts = 2).rows)
+        assertEquals(1, fit(sizes.landscapeDp, accounts = 2).rows)
+        assertEquals(2, fit(sizes.portraitDp, accounts = 2).rows)
 
         // No size reported yet: the declared minimum for both.
         assertEquals(UsageWidget.Heights(110, 110), UsageWidget.heights(0, 0))
@@ -240,15 +262,15 @@ class UsageWidgetTest {
 
     @Test
     fun anAgeGivenAsATimeOfDayBecomesADateAtMidnight() {
-        // "as of 11:00 AM" is true only today: after midnight it would date yesterday's figure
+        // "checked 11:00 AM" is true only today: after midnight it would date yesterday's figure
         // as today's, so the widget redraws then even with no reset due.
         val readToday = window("a") // read at 11:00 AM today, resets in 3 days
-        assertEquals("as of 11:00 AM", UsageWidget.describe(account("a"), readToday, now, la).age)
+        assertEquals("checked 11:00 AM", describe(readToday).age)
         assertEquals(
             Instant.parse("2026-10-28T07:00:00Z"), // Wed Oct 28, 00:00 PDT
             UsageWidget.nextRedraw(listOf(readToday), now, la),
         )
-        // A projected cycle's age is "projected", which midnight doesn't change.
+        // A limit rolled forward to its new cycle shows no age, so midnight changes nothing.
         val projected = readToday.copy(projection = Projection(now.minus(Duration.ofDays(1)), 1, CadenceBasis.VENDOR_DOCUMENTED))
         assertEquals(readToday.resetAt, UsageWidget.nextRedraw(listOf(projected), now, la))
     }

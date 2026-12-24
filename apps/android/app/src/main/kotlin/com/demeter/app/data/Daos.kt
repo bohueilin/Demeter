@@ -20,6 +20,9 @@ interface AccountDao {
     @Query("SELECT * FROM accounts WHERE id = :id")
     fun accountFlow(id: String): Flow<AccountEntity?>
 
+    @Query("UPDATE accounts SET nickname = :nickname WHERE id = :id")
+    suspend fun rename(id: String, nickname: String)
+
     @Query("DELETE FROM accounts WHERE id = :id")
     suspend fun delete(id: String)
 
@@ -151,14 +154,14 @@ interface ReminderDao {
     @Query("SELECT * FROM scheduled_reminders WHERE accountId = :accountId ORDER BY triggerAtEpochSec DESC LIMIT 20")
     fun scheduledForAccount(accountId: String): Flow<List<ScheduledReminderEntity>>
 
-    @Query("SELECT * FROM scheduled_reminders WHERE state = 'SCHEDULED' AND accountId = :accountId ORDER BY triggerAtEpochSec LIMIT 1")
-    fun nextScheduledForAccount(accountId: String): Flow<ScheduledReminderEntity?>
-
     @Insert
     suspend fun insertEvent(event: ReminderEventEntity)
 
     @Query("SELECT * FROM reminder_events ORDER BY id DESC LIMIT 100")
     fun events(): Flow<List<ReminderEventEntity>>
+
+    @Query("DELETE FROM reminder_events WHERE accountId = :accountId")
+    suspend fun deleteEventsForAccount(accountId: String)
 
     @Query("SELECT * FROM reminder_events WHERE accountId = :accountId ORDER BY id DESC LIMIT 50")
     fun eventsForAccount(accountId: String): Flow<List<ReminderEventEntity>>
@@ -184,9 +187,6 @@ interface InboxDao {
 
     @Query("DELETE FROM inbox_ledger WHERE source = :source AND documentId = :documentId")
     suspend fun deleteLedgerRow(source: String, documentId: String)
-
-    @Query("SELECT COUNT(*) FROM inbox_ledger WHERE source = :source AND outcome = 'IMPORTED' AND processedAtEpochSec >= :sinceEpochSec")
-    fun importedSince(source: String, sinceEpochSec: Long): Flow<Int>
 
     @Query("DELETE FROM inbox_ledger WHERE source = :source")
     suspend fun clearLedger(source: String)

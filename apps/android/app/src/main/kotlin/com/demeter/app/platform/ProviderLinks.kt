@@ -13,6 +13,10 @@ import com.demeter.domain.model.Provider
  */
 object ProviderLinks {
 
+    // Demeter's own pages.
+    const val PRIVACY_POLICY = "https://github.com/bohueilin/Demeter/blob/main/docs/PRIVACY_POLICY.md"
+    const val MAC_HELPER = "https://github.com/bohueilin/Demeter/blob/main/apps/bridge/README.md"
+
     fun homeUrl(provider: Provider): String = when (provider) {
         Provider.OPENAI -> "https://chatgpt.com"
         Provider.ANTHROPIC -> "https://claude.ai"
@@ -34,17 +38,15 @@ object ProviderLinks {
         Provider.MUSE -> homeUrl(provider)
     }
 
-    /** True when [usageUrl] lands directly on the usage screen rather than the app's home. */
-    fun hasUsagePage(provider: Provider): Boolean = provider != Provider.MUSE
-
     fun viewIntent(url: String): Intent =
         Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
-    fun openHome(context: Context, provider: Provider) {
-        runCatching { context.startActivity(viewIntent(homeUrl(provider))) }
-    }
+    fun openHome(context: Context, provider: Provider) = open(context, homeUrl(provider))
 
-    fun openUsage(context: Context, provider: Provider) {
-        runCatching { context.startActivity(viewIntent(usageUrl(provider))) }
+    fun openUsage(context: Context, provider: Provider) = open(context, usageUrl(provider))
+
+    /** Does nothing on a phone with no app for web pages. */
+    fun open(context: Context, url: String) {
+        runCatching { context.startActivity(viewIntent(url)) }
     }
 }

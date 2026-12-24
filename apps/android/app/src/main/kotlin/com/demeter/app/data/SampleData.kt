@@ -1,6 +1,5 @@
 package com.demeter.app.data
 
-import com.demeter.domain.model.CapacityState
 import com.demeter.domain.model.ConfirmationState
 import com.demeter.domain.model.Provider
 import com.demeter.domain.model.SourceType
@@ -9,81 +8,63 @@ import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 
-/** Sample data is clearly marked and removable in one action (delete the accounts). */
+/**
+ * "See an example": five tools with made-up numbers, one of them worth using soon and one
+ * already used up. Clearly marked, and removed in one tap from Today.
+ */
 object SampleData {
 
-    /** Marks every seeded row: fabricated figures, never the user's own. */
+    /** Ends every example account's name, until real numbers are saved to it. */
+    const val SUFFIX = " (sample)"
+
+    /** Marks every seeded row: made-up figures, never the user's own. */
     const val NOTE = "Sample data"
 
     /** Marks a sample window removed because its account started holding real evidence. */
     const val ADOPTION_TOMBSTONE_NOTE = "Removed — sample data replaced by your own"
 
-
     suspend fun seed(db: DemeterDb) {
         val now = Instant.now()
 
-        suspend fun account(provider: Provider, nickname: String): String {
-            val id = UUID.randomUUID().toString()
-            db.accountDao().upsert(AccountEntity(id, provider.name, nickname, now.epochSecond))
-            return id
+        suspend fun tool(provider: Provider, checkedAgo: Duration, vararg limits: Limit) {
+            val accountId = UUID.randomUUID().toString()
+            db.accountDao().upsert(AccountEntity(accountId, provider.name, provider.displayLabel + SUFFIX, now.epochSecond))
+            limits.forEach { limit ->
+                db.evidenceDao().insert(
+                    WindowEvidenceEntity(
+                        windowId = UUID.randomUUID().toString(),
+                        accountId = accountId,
+                        label = limit.label,
+                        kind = limit.kind.name,
+                        capacityType = if (limit.left == 0) "EXHAUSTED" else "KNOWN",
+                        remainingPercent = limit.left.takeIf { it > 0 },
+                        resetAtEpochSec = now.plus(limit.resetsIn).epochSecond,
+                        durationMinutes = limit.kind.defaultDuration?.toMinutes(),
+                        observedAtEpochSec = now.minus(checkedAgo).epochSecond,
+                        source = SourceType.SCREENSHOT.name,
+                        confirmation = ConfirmationState.USER_EDITED.name,
+                        note = NOTE,
+                    ),
+                )
+            }
         }
 
-        suspend fun evidence(
-            accountId: String,
-            label: String,
-            kind: WindowKind,
-            capacityType: String,
-            remaining: Int?,
-            resetIn: Duration?,
-            observedAgo: Duration,
-            source: SourceType,
-        ) {
-            db.evidenceDao().insert(
-                WindowEvidenceEntity(
-                    windowId = UUID.randomUUID().toString(),
-                    accountId = accountId,
-                    label = label,
-                    kind = kind.name,
-                    capacityType = capacityType,
-                    remainingPercent = remaining,
-                    resetAtEpochSec = resetIn?.let { now.plus(it).epochSecond },
-                    durationMinutes = kind.defaultDuration?.toMinutes(),
-                    observedAtEpochSec = now.minus(observedAgo).epochSecond,
-                    source = source.name,
-                    confirmation = ConfirmationState.USER_EDITED.name,
-                    note = NOTE,
-                ),
-            )
-        }
-
-        // One sample account per provider. Between them the three still showcase every
-        // card state: fresh manual data, stale pasted evidence, an exhausted session,
-        // an unknown-remaining window (reset countdown only), and screenshot evidence.
-
-        // 1 — ChatGPT: fresh session, but the weekly value was pasted 2 days ago (stale)
-        val personalGpt = account(Provider.OPENAI, "Personal (sample)")
-        evidence(personalGpt, "5-hour session", WindowKind.SESSION, "KNOWN", 72, Duration.ofHours(2), Duration.ofMinutes(12), SourceType.MANUAL)
-        evidence(personalGpt, "Weekly · all models", WindowKind.WEEKLY, "KNOWN", 45, Duration.ofDays(3), Duration.ofDays(2), SourceType.PASTE)
-
-        // 2 — Claude: exhausted session + healthy weekly + unknown-remaining Opus window
-        val claudePersonal = account(Provider.ANTHROPIC, "Claude (sample)")
-        evidence(claudePersonal, "Session", WindowKind.SESSION, "EXHAUSTED", null, Duration.ofHours(3), Duration.ofMinutes(25), SourceType.MANUAL)
-        evidence(claudePersonal, "Weekly limit", WindowKind.WEEKLY, "KNOWN", 81, Duration.ofDays(5), Duration.ofMinutes(25), SourceType.MANUAL)
-        evidence(claudePersonal, "Weekly · Opus", WindowKind.WEEKLY, "UNKNOWN", null, Duration.ofDays(1).plusHours(6), Duration.ofHours(1), SourceType.MANUAL)
-
-        // 3 — Gemini: daily "current usage" + weekly limit, both from a screenshot
-        val geminiPersonal = account(Provider.GOOGLE, "Gemini (sample)")
-        evidence(geminiPersonal, "Current usage", WindowKind.SESSION, "KNOWN", 89, Duration.ofHours(5), Duration.ofMinutes(3), SourceType.SCREENSHOT)
-        evidence(geminiPersonal, "Weekly limit", WindowKind.WEEKLY, "KNOWN", 91, Duration.ofDays(6), Duration.ofMinutes(3), SourceType.SCREENSHOT)
-
-        db.reminderDao().insertEvent(
-            ReminderEventEntity(
-                atEpochSec = now.epochSecond,
-                accountId = null,
-                windowId = null,
-                type = "sample_seeded",
-                message = "Sample accounts added. Delete them anytime from account details.",
-            ),
+        val hour = Duration.ofHours(1)
+        val day = Duration.ofDays(1)
+        tool(
+            Provider.ANTHROPIC, Duration.ofMinutes(25),
+            Limit("Weekly limit", WindowKind.WEEKLY, 72, day.multipliedBy(2).plus(hour)),
+            Limit("5-hour limit", WindowKind.SESSION, 64, hour.multipliedBy(3)),
         )
+        tool(
+            Provider.OPENAI, Duration.ofMinutes(25),
+            Limit("Weekly limit", WindowKind.WEEKLY, 55, day.multipliedBy(4)),
+            Limit("5-hour limit", WindowKind.SESSION, 88, hour.multipliedBy(4)),
+        )
+        tool(Provider.GOOGLE, hour.multipliedBy(3), Limit("Weekly limit", WindowKind.WEEKLY, 68, day.multipliedBy(6)))
+        tool(Provider.MUSE, hour.multipliedBy(3), Limit("Weekly limit", WindowKind.WEEKLY, 0, day.multipliedBy(3)))
+        tool(Provider.PERPLEXITY, hour.multipliedBy(3), Limit("Monthly limit", WindowKind.MONTHLY, 90, day.multipliedBy(12)))
     }
+
+    private class Limit(val label: String, val kind: WindowKind, val left: Int, val resetsIn: Duration)
 }

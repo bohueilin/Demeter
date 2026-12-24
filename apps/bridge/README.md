@@ -1,8 +1,9 @@
-# Demeter Bridge
+# Mac helper for Demeter
 
-A small, read-only collector for your Mac. Every 15 minutes it reads your Codex usage limits
+A small, read-only helper for your Mac (its files are named *Demeter Bridge*). It is optional: Demeter works
+without it. Every 15 minutes it reads your Codex usage limits
 (and, if you ask, Claude Code's), signs a small snapshot with a key that never leaves the Mac,
-and puts it in a folder on your phone. Demeter checks the signature and updates your cards. The
+and puts it in a folder on your phone. Demeter checks the signature and updates your numbers. The
 phone app still has no internet permission. The bridge never talks to it over a network.
 
 Contract: [`docs/bridge-protocol.md`](../../docs/bridge-protocol.md). Design:
@@ -52,7 +53,8 @@ catches up after sleep. It then delivers the pairing file and prints the fingerp
     Fingerprint  7F3A 91C2 0B4D 88E1 5A2C 9D03 E6F7 1B28
 ```
 
-In Demeter, pair the Mac and check that the phone shows exactly this fingerprint. Matching
+On the phone, open Demeter → **Settings → Mac helper**, choose the
+`DemeterBridge` folder, and check that it shows exactly this fingerprint. Matching
 fingerprints are what make the phone trust the Mac. If the phone wasn't connected during
 setup, the pairing file goes out on the next run that reaches it.
 

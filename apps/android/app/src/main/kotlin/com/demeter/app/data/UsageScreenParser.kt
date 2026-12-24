@@ -38,6 +38,7 @@ object UsageScreenParser {
 
     private val NAMED_RESET = Regex("""^((?:weekly|daily|monthly|session)\s+(?:usage\s+)?limit)\s+resets\b""", RegexOption.IGNORE_CASE)
     private val PCT = Regex("""(\d{1,3})\s*%""")
+    private val SPLIT_AMOUNT = Regex("""(\d\s?%)\s+(?=(?:used|remaining|left)\b)""", RegexOption.IGNORE_CASE)
     private val USED_HINT = Regex("""%\s*u""", RegexOption.IGNORE_CASE)
     private val REMAINING_HINT = Regex("""%\s*(r|l)""", RegexOption.IGNORE_CASE)
     // At most four digits each: a real reset is never 10,000 days away, and a bigger number
@@ -56,7 +57,7 @@ object UsageScreenParser {
     private val UPDATED = Regex("""^\s*(last\s+)?updated\b""", RegexOption.IGNORE_CASE)
     private val PLAN_TIER = Regex("""\(\d+x\)""") // "Max (20x)", "Max (5x)"
     private val MD_DATE = Regex("""\b(\d{1,2})/(\d{1,2})\b""") // "8/11", "8/12" (ChatGPT "Expires 8/11")
-    private val SHORT_DATE = java.time.format.DateTimeFormatter.ofPattern("MMM d")
+    private val SHORT_DATE = java.time.format.DateTimeFormatter.ofPattern("MMM d", java.util.Locale.ENGLISH)
     private const val MONTH =
         """(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?"""
     // "Jul 21, 2026 3:50 PM", "October 31": month name, day, optional year.
@@ -204,6 +205,7 @@ object UsageScreenParser {
                 resetAt = d,
                 resetText = "Expires $day",
                 exhausted = false,
+                resetTimeShown = false,
             )
         }
     }
@@ -231,18 +233,18 @@ object UsageScreenParser {
 
     /**
      * Parses pasted TEXT (e.g. copied from Claude's settings page) into windows. Unlike a
-     * screenshot there are no positions — the text is linear, one item per line, in the order
-     * label → reset → "N% used". A small state machine collects a label and its reset, then
-     * emits a window when the "% used" line closes the block. Section headers, plan tier
-     * ("Max (20x)"), and "learn more" links are ignored.
+     * screenshot there are no positions, only one item per line. Claude puts a limit's reset
+     * above its "N% used", ChatGPT and Gemini put it below. Section headers, plan tier
+     * ("Max (20x)") and "learn more" links are ignored, and so is an amount that doesn't say
+     * whether it is used or left.
      */
     fun parseText(
         text: String,
         now: Instant = Instant.now(),
         zone: ZoneId = ZoneId.systemDefault(),
     ): List<ParsedWindow> {
-        val lines = text.lines().map { it.trim() }.filter { it.isNotBlank() }
-        if (lines.isEmpty()) return emptyList()
+        // "62%" and "remaining" may be copied as two lines.
+        val lines = text.replace(SPLIT_AMOUNT, "$1 ").lines().map { it.trim() }.filter { it.isNotBlank() }
 
         val result = mutableListOf<ParsedWindow>()
         var label: String? = null
@@ -252,10 +254,9 @@ object UsageScreenParser {
             when {
                 PCT.containsMatchIn(line) -> {
                     val pctVal = PCT.find(line)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(0, 100)
-                    if (pctVal != null && label != null) {
-                        val saysUsed = USED_HINT.containsMatchIn(line)
-                        val saysLeft = REMAINING_HINT.containsMatchIn(line)
-                        val used = if (saysUsed || !saysLeft) pctVal else 100 - pctVal
+                    val saysUsed = USED_HINT.containsMatchIn(line)
+                    if (pctVal != null && label != null && (saysUsed || REMAINING_HINT.containsMatchIn(line))) {
+                        val used = if (saysUsed) pctVal else 100 - pctVal
                         val parsedReset = reset?.let { parseReset(it, now, zone) }
                         result += ParsedWindow(
                             label = label,
@@ -265,7 +266,6 @@ object UsageScreenParser {
                             resetAt = parsedReset?.at,
                             resetText = reset,
                             exhausted = used >= 100,
-                            saysUsedOrLeft = saysUsed || saysLeft,
                             resetTimeShown = parsedReset?.timeShown ?: true,
                         )
                     }
@@ -273,7 +273,16 @@ object UsageScreenParser {
                     reset = null
                 }
                 UPDATED.containsMatchIn(line) -> Unit
-                isResetLine(line) || isUnusedLine(line) || isStartsLine(line) -> reset = line
+                isResetLine(line) || isUnusedLine(line) || isStartsLine(line) -> {
+                    val above = result.lastOrNull()
+                    if (label != null) {
+                        reset = line
+                    } else if (above != null && above.resetText == null) {
+                        val parsed = parseReset(line, now, zone)
+                        result[result.lastIndex] =
+                            above.copy(resetAt = parsed?.at, resetText = line, resetTimeShown = parsed?.timeShown ?: true)
+                    }
+                }
                 isHeaderLine(line) -> Unit // ignore section headers / links / plan tier
                 else -> label = line
             }
@@ -306,9 +315,9 @@ object UsageScreenParser {
 
     private fun kindFor(label: String): WindowKind = when {
         label.contains("session", ignoreCase = true) -> WindowKind.SESSION
-        // Gemini's "Current usage" is the short rolling window that resets daily.
-        label.contains("current", ignoreCase = true) -> WindowKind.SESSION
         label.contains("week", ignoreCase = true) -> WindowKind.WEEKLY
+        // Gemini's "Current usage" is its short rolling limit.
+        label.contains("current", ignoreCase = true) -> WindowKind.SESSION
         label.contains("month", ignoreCase = true) -> WindowKind.MONTHLY
         label.contains("credit", ignoreCase = true) -> WindowKind.CREDITS
         // Codex's "5 hour usage limit" is the short window: as WEEKLY it would get a week's
@@ -345,6 +354,14 @@ object UsageScreenParser {
         val dur = Duration.ofDays(days).plusHours(hours ?: 0).plusMinutes(minutes ?: 0)
         return if (dur.isZero) null else now.plus(dur) to true
     }
+
+    /**
+     * A reset as a person copies it from the page: "Resets in 3 hr 5 min", or just "3 hr 5 min",
+     * "Dec 31", "Thu 1:31 PM". Read by the same rules as a screenshot; the Boolean is false when
+     * no time of day was given.
+     */
+    fun typedReset(text: String, now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()): Pair<Instant, Boolean>? =
+        (parseReset(text, now, zone) ?: parseReset("in $text", now, zone))?.let { it.at to it.timeShown }
 
     private fun readReset(text: String, now: Instant, zone: ZoneId): Reset? {
         // Relative: "Resets in 58 min", "in 3 hours 40 minutes".

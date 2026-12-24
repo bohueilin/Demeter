@@ -29,7 +29,7 @@ class CaptureActionReceiver : BroadcastReceiver() {
                     // The notification goes either way, so say that nothing changed rather
                     // than let the tap pass for a successful Undo.
                     withContext(Dispatchers.Main) {
-                        Toast.makeText(app, "Nothing to undo: this update is no longer the latest reading.", Toast.LENGTH_LONG).show()
+                        Toast.makeText(app, "Nothing to undo: Demeter has newer numbers now.", Toast.LENGTH_LONG).show()
                     }
                 }
             } finally {

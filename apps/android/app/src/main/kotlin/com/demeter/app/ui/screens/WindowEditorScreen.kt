@@ -1,459 +1,282 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 
 package com.demeter.app.ui.screens
 
+import android.content.ClipboardManager
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.demeter.app.data.PasteParser
 import com.demeter.app.data.UsageScreenParser
+import com.demeter.app.platform.TimeFormat
 import com.demeter.app.ui.DemeterViewModel
-import com.demeter.app.ui.ScreenshotResult
 import com.demeter.domain.model.CapacityState
 import com.demeter.domain.model.SourceType
+import com.demeter.domain.model.UsageWindow
 import com.demeter.domain.model.WindowKind
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
 import java.time.Duration
 import java.time.Instant
-import java.time.LocalDate
-import java.time.LocalTime
 import java.time.ZoneId
 
-private enum class CapacityChoice(val label: String) {
-    KNOWN("I know the %"),
-    UNKNOWN("Not shown"),
-    EXHAUSTED("Used up"),
-}
-
-private data class ResetChoice(val label: String, val duration: Duration?)
+/** What the page says about the number typed in; the last two need no number. */
+private enum class Amount(val label: String) { LEFT("left"), USED("used"), USED_UP("Used up"), NOT_SHOWN("It doesn't say") }
 
 /**
- * Recording evidence is the product's main repeat action, so this screen is built
- * for speed: chips over pickers, paste-assist over typing, everything editable.
- * Saving appends new evidence — history is never rewritten.
+ * One limit, typed in as the usage page shows it. Nothing is filled in for the person except a
+ * reset Demeter already knows, and nothing is saved until every question has an answer: a number
+ * nobody read must never be stored.
+ *
+ * @param windowId the limit to correct, or null to add one.
  */
 @Composable
 fun WindowEditorScreen(
     viewModel: DemeterViewModel,
     accountId: String,
     windowId: String?,
-    onDone: (String) -> Unit,
+    onSaved: () -> Unit,
     onBack: () -> Unit,
-    onOpenMultiImport: () -> Unit = {},
-    consumePendingImport: Boolean = false,
 ) {
-    var label by remember { mutableStateOf("") }
-    var kind by remember { mutableStateOf(WindowKind.SESSION) }
-    var capacityChoice by remember { mutableStateOf(CapacityChoice.KNOWN) }
-    var remaining by remember { mutableStateOf(50f) }
-    var resetChoiceIdx by remember { mutableStateOf<Int?>(1) }
-    var customResetOverride by remember { mutableStateOf<Instant?>(null) }
-    // "resets in 2 days" names a day, not a moment: keep that through the save.
-    var customResetTimeShown by remember { mutableStateOf(true) }
-    var existingResetAt by remember { mutableStateOf<Instant?>(null) }
-    var existingResetTimeShown by remember { mutableStateOf(true) }
-    var pasteText by remember { mutableStateOf("") }
-    var recognized by remember { mutableStateOf<List<String>>(emptyList()) }
-    var source by remember { mutableStateOf(SourceType.MANUAL) }
-    var loadedExisting by remember { mutableStateOf(false) }
-    var labelEdited by remember { mutableStateOf(false) }
-    var importStatus by remember { mutableStateOf<String?>(null) }
-    var reading by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val account by viewModel.repo.accountFlow(accountId).collectAsStateWithLifecycle(initialValue = null)
+    val states by viewModel.repo.windowStates().collectAsStateWithLifecycle(initialValue = emptyList())
+    val now by nowTicker()
 
-    val resetChoices = remember {
-        listOf(
-            ResetChoice("2h", Duration.ofHours(2)),
-            ResetChoice("5h", Duration.ofHours(5)),
-            ResetChoice("Tonight", null), // resolved to 21:00 local below
-            ResetChoice("1d", Duration.ofDays(1)),
-            ResetChoice("3d", Duration.ofDays(3)),
-            ResetChoice("7d", Duration.ofDays(7)),
-            ResetChoice("No reset time", null),
+    var known by remember { mutableStateOf<UsageWindow?>(null) } // the limit being corrected
+    var kind by rememberSaveable { mutableStateOf(WindowKind.WEEKLY) }
+    var name by rememberSaveable { mutableStateOf("") }
+    var number by rememberSaveable { mutableStateOf("") }
+    var amount by rememberSaveable { mutableStateOf<Amount?>(null) }
+    var resetText by rememberSaveable { mutableStateOf("") }
+    var noReset by rememberSaveable { mutableStateOf(false) }
+    var source by rememberSaveable { mutableStateOf(SourceType.MANUAL) }
+    var pasteNote by remember { mutableStateOf("") }
+    var pasted by remember { mutableStateOf(emptyList<UsageScreenParser.ParsedWindow>()) }
+    var removing by remember { mutableStateOf(false) }
+
+    fun resetWords(at: Instant, timeShown: Boolean) =
+        if (timeShown) TimeFormat.resetLabel(at) else TimeFormat.parsedResetLabel(at, false).substringBefore(" ·")
+    val knownReset = known?.takeUnless { it.resetHasPassed(Instant.now(), ZoneId.systemDefault()) }?.let { w -> w.resetAt?.let { resetWords(it, w.resetTimeShown) } }
+
+    LaunchedEffect(windowId) {
+        val limit = windowId?.let { viewModel.repo.windowStateFor(it) }?.at(Instant.now()) ?: return@LaunchedEffect
+        known = limit
+        kind = limit.kind
+        if (name.isEmpty()) name = limit.label
+        if (resetText.isEmpty() && !limit.resetHasPassed(Instant.now(), ZoneId.systemDefault())) {
+            limit.resetAt?.let { resetText = resetWords(it, limit.resetTimeShown) }
+        }
+    }
+
+    // Untouched, the known reset is kept to the second; retyped, it is read like a screenshot.
+    val reset = known?.takeIf { resetText == knownReset }?.let { it.resetAt!! to it.resetTimeShown }
+        ?: UsageScreenParser.typedReset(resetText, now)
+            ?.takeIf { (at, timeShown) -> at.plus(if (timeShown) Duration.ZERO else Duration.ofDays(1)).isAfter(now) }
+    val typed = number.toIntOrNull()?.takeIf { it in 0..100 }
+    val left = when (amount) {
+        Amount.LEFT -> typed
+        Amount.USED -> typed?.let { 100 - it }
+        Amount.USED_UP -> 0
+        Amount.NOT_SHOWN, null -> null
+    }
+    val usualName = usualName(kind)
+    val taken = windowId == null && states.any { it.window.accountId == accountId && it.window.label.equals(usualName, ignoreCase = true) }
+    val needsName = windowId == null && (kind == WindowKind.CUSTOM || taken)
+    val ready = (left != null || amount == Amount.NOT_SHOWN) && (noReset || reset != null) && !(needsName && name.isBlank())
+
+    fun paste() {
+        val clip = context.getSystemService(ClipboardManager::class.java).primaryClip
+        val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+        pasted = UsageScreenParser.parseText(text)
+        if (pasted.size > 1) return // the dialog below shows them all
+        val one = PasteParser.parse(text)
+        one.percent?.let {
+            number = "$it"
+            amount = when (one.isLeft) {
+                true -> Amount.LEFT
+                false -> Amount.USED
+                null -> null
+            }
+        }
+        one.reset?.let { (at, timeShown) ->
+            resetText = resetWords(at, timeShown)
+            noReset = false
+        }
+        if (windowId == null) one.kind?.let { kind = it }
+        val found = one.percent != null || one.reset != null
+        if (found) source = SourceType.PASTE
+        pasteNote = if (found) {
+            "Filled in from the text you copied. Check it, then save."
+        } else {
+            "The text you copied doesn't look like a usage page."
+        }
+    }
+
+    @Composable
+    fun WhichLimit() {
+        SectionTitle("Which limit?")
+        Chips(WindowKind.entries, { it.displayLabel }, { it == kind }) { kind = it }
+        if (needsName || windowId != null) {
+            OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Its name on the page") }, singleLine = true)
+        }
+    }
+
+    Page(
+        if (windowId == null) "Type in the numbers" else known?.label.orEmpty(),
+        onBack,
+        mainButton = {
+            MainButton("Save", enabled = ready) {
+                viewModel.recordEvidence(
+                    accountId = accountId,
+                    windowId = windowId,
+                    label = name.trim().ifEmpty { usualName },
+                    kind = kind,
+                    capacity = when {
+                        left == null -> CapacityState.UnknownLimit()
+                        left == 0 -> CapacityState.Exhausted
+                        else -> CapacityState.Known(left)
+                    },
+                    resetAt = reset?.first.takeUnless { noReset },
+                    duration = kind.defaultDuration,
+                    source = source,
+                    resetTimeShown = noReset || reset?.second != false,
+                    onDone = onSaved,
+                )
+            }
+        },
+    ) {
+        Text(
+            "Copy what ${account?.provider?.displayLabel ?: "the tool"}'s usage page says.",
+            style = MaterialTheme.typography.bodyLarge,
+        )
+
+        if (windowId == null) WhichLimit()
+
+        SectionTitle("How much?")
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                number,
+                {
+                    number = it.filter(Char::isDigit).take(3)
+                    if (amount == Amount.USED_UP || amount == Amount.NOT_SHOWN) amount = null
+                },
+                // Sized from its own text: Android scales a length this big less than it scales text.
+                Modifier.width(with(LocalDensity.current) { 16.sp.toDp() * 7 }),
+                label = { Text("Number") },
+                suffix = { Text("%") },
+                isError = number.isNotEmpty() && typed == null,
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            )
+            Chips(listOf(Amount.USED, Amount.LEFT), { it.label }, { it == amount }) { amount = it }
+        }
+        Chips(listOf(Amount.USED_UP, Amount.NOT_SHOWN), { it.label }, { it == amount }) {
+            amount = it
+            number = ""
+        }
+        when {
+            number.isNotEmpty() && typed == null -> "A percentage goes from 0 to 100."
+            typed != null && amount == null -> "Is that used or left?"
+            left != null && amount == Amount.USED -> "So $left% is left."
+            else -> null
+        }?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+
+        SectionTitle("When does it reset?")
+        OutlinedTextField(
+            resetText,
+            {
+                resetText = it
+                noReset = false
+            },
+            Modifier.fillMaxWidth(),
+            label = { Text("Date or time") },
+            placeholder = { Text("Dec 31, 1:30 PM") },
+            supportingText = {
+                Text(
+                    when {
+                        noReset || resetText.isBlank() -> "Like \"3 hr 5 min\", \"Thu 1:30 PM\" or \"Dec 31\"."
+                        reset == null -> "Demeter can't read that yet. Try \"3 hr 5 min\" or \"Dec 31, 1:30 PM\"."
+                        else -> "Resets ${TimeFormat.untilReset(reset.first, reset.second, now)}"
+                    },
+                )
+            },
+            singleLine = true,
+        )
+        Chips(listOf("It doesn't say"), { it }, { noReset }) {
+            noReset = !noReset
+            resetText = ""
+        }
+
+        if (windowId != null) WhichLimit() // seldom changed, so last
+        TextButton(onClick = ::paste, FlushLeft.padding(top = 16.dp)) { Text("Paste text copied from the page") }
+        // Always here, so TalkBack announces the text when it changes.
+        Text(pasteNote, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyMedium)
+        if (windowId != null) {
+            TextButton(onClick = { removing = true }, FlushLeft) { Text("Remove this limit", color = MaterialTheme.colorScheme.error) }
+        }
+    }
+    if (pasted.size > 1) {
+        AlertDialog(
+            onDismissRequest = { pasted = emptyList() },
+            title = { Text("Is this right?") },
+            text = { Text(pasted.joinToString("\n\n") { "${it.label}\n${it.inWords(now)}" }, Modifier.verticalScroll(rememberScrollState())) },
+            confirmButton = { TextButton(onClick = { viewModel.savePasted(accountId, pasted, onSaved) }) { Text("Save") } },
+            dismissButton = { TextButton(onClick = { pasted = emptyList() }) { Text("Don't save") } },
         )
     }
-
-    // Editing an existing window: prefill from its latest evidence.
-    LaunchedEffect(windowId) {
-        if (windowId != null && !loadedExisting) {
-            loadedExisting = true
-            viewModel.repo.latestForWindow(windowId)?.let { w ->
-                label = w.label
-                labelEdited = true
-                kind = w.kind
-                when (val cap = w.capacity) {
-                    is CapacityState.Known -> {
-                        capacityChoice = CapacityChoice.KNOWN
-                        remaining = cap.remainingPercent.toFloat()
-                    }
-                    is CapacityState.Exhausted -> capacityChoice = CapacityChoice.EXHAUSTED
-                    is CapacityState.UnknownLimit -> capacityChoice = CapacityChoice.UNKNOWN
-                }
-                existingResetAt = w.resetAt
-                // Kept with the reset: a date-only "October 31" must stay date-only, or its
-                // midnight would read as the exact reset moment.
-                existingResetTimeShown = w.resetTimeShown
-                resetChoiceIdx = null // keep their existing reset unless they pick a new one
-            }
-        }
-    }
-
-    fun resolveReset(): Instant? {
-        val idx = resetChoiceIdx ?: return null
-        val choice = resetChoices[idx]
-        return when {
-            choice.label == "Tonight" -> {
-                val zone = ZoneId.systemDefault()
-                val tonight = LocalDate.now(zone).atTime(LocalTime.of(21, 0)).atZone(zone)
-                (if (tonight.toInstant().isAfter(Instant.now())) tonight else tonight.plusDays(1)).toInstant()
-            }
-            choice.duration != null -> Instant.now().plus(choice.duration)
-            else -> null
-        }
-    }
-
-    // Assistive parse shared by "Read pasted text" and screenshot OCR: recognized values
-    // prefill the editable fields below, and nothing is ever force-matched.
-    fun applyParsed(text: String, src: SourceType) {
-        val result = PasteParser.parse(text)
-        recognized = result.recognized
-        result.effectiveRemaining?.let {
-            capacityChoice = CapacityChoice.KNOWN
-            remaining = it.toFloat()
-        }
-        result.kind?.let { kind = it }
-        result.resetAt?.let { at ->
-            customResetOverride = at
-            customResetTimeShown = result.resetTimeShown
-            resetChoiceIdx = null
-        }
-        if (result.recognized.isNotEmpty()) source = src
-    }
-
-    // Consume the share-sheet OCR hand-off exactly once, and only when this editor was
-    // reached from the Import screen's zero-account path (nav flag) — a plain
-    // "Update usage" visit never reads it, so an abandoned import cannot leak into an
-    // unrelated editor. snapshotFlow waits for OCR to finish (pendingImport stays null
-    // until then), then the staging is cleared.
-    if (consumePendingImport) {
-        LaunchedEffect(Unit) {
-            val carried = snapshotFlow { viewModel.pendingImport.value }.filterNotNull().first()
-            viewModel.clearPendingImport()
-            if (carried.isNotBlank()) {
-                pasteText = carried
-                applyParsed(carried, SourceType.SCREENSHOT)
-            }
-        }
-    }
-
-    // Photo Picker: no storage permission, and OCR runs on-device (see OcrReader).
-    val pickScreenshot = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickVisualMedia(),
-    ) { uri ->
-        if (uri != null) {
-            importStatus = null
-            reading = true
-            viewModel.readScreenshot(uri) { result ->
-                reading = false
-                when (result) {
-                    is ScreenshotResult.Multi -> {
-                        viewModel.stagePendingWindows(accountId, result.windows)
-                        onOpenMultiImport()
-                    }
-                    is ScreenshotResult.Single -> {
-                        pasteText = result.text
-                        applyParsed(result.text, SourceType.SCREENSHOT)
-                    }
-                    ScreenshotResult.Failed ->
-                        importStatus =
-                            "Couldn't read that screenshot. Try a tighter crop of the usage text, or type it in below."
-                }
-            }
-        }
-    }
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(if (windowId == null) "Record usage" else "Update usage") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                    }
-                },
-            )
-        },
-    ) { padding ->
-        Column(
-            Modifier
-                .padding(padding)
-                .padding(horizontal = 20.dp)
-                .verticalScroll(rememberScrollState()),
-        ) {
-            // Paste assist — assistive autofill, never force-matched, always editable.
-            Card {
-                Column(Modifier.padding(12.dp)) {
-                    Text(
-                        "Paste text or import a screenshot (optional)",
-                        style = MaterialTheme.typography.titleSmall,
-                        modifier = Modifier.semantics { heading() },
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = pasteText,
-                        onValueChange = { pasteText = it },
-                        placeholder = { Text("e.g. \"Weekly limit: 62% used, resets in 2 days 4 hours\"") },
-                        modifier = Modifier.fillMaxWidth(),
-                        minLines = 2,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilledTonalButton(
-                            onClick = {
-                                // Multi-window paste (e.g. Claude's settings text) → preview screen;
-                                // otherwise fall back to single-window paste-assist.
-                                val multi = UsageScreenParser.parseText(pasteText)
-                                if (multi.size >= 2) {
-                                    viewModel.stagePendingWindows(accountId, multi)
-                                    onOpenMultiImport()
-                                } else {
-                                    applyParsed(pasteText, SourceType.PASTE)
-                                }
-                            },
-                            enabled = pasteText.isNotBlank(),
-                        ) { Text("Read pasted text") }
-                        OutlinedButton(
-                            onClick = {
-                                pickScreenshot.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
-                                )
-                            },
-                            // Disabled while OCR runs: a second tap must not race the first.
-                            enabled = !reading,
-                        ) {
-                            if (reading) {
-                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                                Spacer(Modifier.width(6.dp))
-                                Text("Reading…")
-                            } else {
-                                Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Import screenshot")
-                            }
-                        }
-                    }
-                    // Always-composed live region: TalkBack only announces a live region when
-                    // a property changes on an EXISTING node, so the status line stays in the
-                    // tree and swaps its text. Reserving the line also means no layout shift
-                    // when a result lands.
-                    Spacer(Modifier.height(6.dp))
-                    val parseStatus = importStatus
-                        ?: recognized.takeIf { it.isNotEmpty() }?.let {
-                            "Recognized: ${it.joinToString(" · ")}. Everything below stays editable."
-                        }
-                        ?: ""
-                    Text(
-                        parseStatus,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (importStatus != null) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(20.dp))
-            Text("Window", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-            Spacer(Modifier.height(8.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                WindowKind.entries.forEach { k ->
-                    FilterChip(
-                        selected = kind == k,
-                        onClick = {
-                            kind = k
-                            if (!labelEdited) label = ""
-                        },
-                        label = { Text(k.displayLabel) },
-                    )
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-            OutlinedTextField(
-                value = label.ifEmpty { defaultLabel(kind) },
-                onValueChange = { label = it; labelEdited = true },
-                label = { Text("Label") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-            )
-
-            Spacer(Modifier.height(20.dp))
-            Text("Remaining capacity", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                CapacityChoice.entries.forEach { c ->
-                    FilterChip(
-                        selected = capacityChoice == c,
-                        onClick = { capacityChoice = c },
-                        label = { Text(c.label) },
-                    )
-                }
-            }
-            when (capacityChoice) {
-                CapacityChoice.KNOWN -> {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "${remaining.toInt()}% remaining",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Slider(
-                        value = remaining,
-                        onValueChange = { remaining = it },
-                        valueRange = 0f..100f,
-                        modifier = Modifier.semantics { contentDescription = "Remaining capacity" },
-                    )
-                }
-                CapacityChoice.UNKNOWN -> {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "Demeter will show the reset countdown and never invent a percentage.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                CapacityChoice.EXHAUSTED -> {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "Marked as used up until the next reset or your next update.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(20.dp))
-            Text("Resets", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-            Spacer(Modifier.height(8.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                resetChoices.forEachIndexed { idx, c ->
-                    FilterChip(
-                        selected = resetChoiceIdx == idx,
-                        onClick = { resetChoiceIdx = idx; customResetOverride = null },
-                        label = { Text(c.label) },
-                    )
-                }
-            }
-            if (customResetOverride != null && resetChoiceIdx == null) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "Using reset time read from pasted text.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (windowId != null && resetChoiceIdx == null && customResetOverride == null) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "Keeping the window's existing reset time.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            Spacer(Modifier.height(28.dp))
-            Button(
-                onClick = {
-                    val capacity = when (capacityChoice) {
-                        CapacityChoice.KNOWN -> CapacityState.Known(remaining.toInt())
-                        CapacityChoice.UNKNOWN -> CapacityState.UnknownLimit()
-                        CapacityChoice.EXHAUSTED -> CapacityState.Exhausted
-                    }
-                    val finalLabel = label.ifEmpty { defaultLabel(kind) }
-                    // resolve reset: explicit chip > pasted override > (editing) keep existing.
-                    // A chip or pasted override is an exact moment; a kept reset keeps its flag.
-                    val save: (Instant?, Boolean) -> Unit = { resetAt, timeShown ->
-                        viewModel.recordEvidence(
-                            accountId = accountId,
-                            windowId = windowId,
-                            label = finalLabel,
-                            kind = kind,
-                            capacity = capacity,
-                            resetAt = resetAt,
-                            duration = kind.defaultDuration,
-                            source = source,
-                            note = if (recognized.isNotEmpty()) "Recognized: ${recognized.joinToString(", ")}" else null,
-                            resetTimeShown = timeShown,
-                        ) { onDone(accountId) }
-                    }
-                    when {
-                        resetChoiceIdx != null -> save(resolveReset(), true)
-                        customResetOverride != null -> save(customResetOverride, customResetTimeShown)
-                        windowId != null -> save(existingResetAt, existingResetTimeShown)
-                        else -> save(null, true)
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 32.dp),
-            ) {
-                Text("Save evidence")
-            }
-        }
+    if (removing && windowId != null) {
+        AlertDialog(
+            onDismissRequest = { removing = false },
+            title = { Text("Remove ${known?.label.orEmpty()}?") },
+            text = { Text("Its reminders stop too. A new screenshot that shows this limit adds it again.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    removing = false
+                    viewModel.deleteWindow(accountId, windowId)
+                    onBack()
+                }) { Text("Remove") }
+            },
+            dismissButton = { TextButton(onClick = { removing = false }) { Text("Cancel") } },
+        )
     }
 }
 
-private fun defaultLabel(kind: WindowKind): String = when (kind) {
-    WindowKind.SESSION -> "5-hour session"
-    WindowKind.WEEKLY -> "Weekly limit"
-    WindowKind.MONTHLY -> "Monthly budget"
+@Composable
+private fun <T> Chips(options: List<T>, label: (T) -> String, selected: (T) -> Boolean, onPick: (T) -> Unit) =
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        options.forEach { FilterChip(selected(it), onClick = { onPick(it) }, label = { Text(label(it)) }) }
+    }
+
+private fun usualName(kind: WindowKind): String = when (kind) {
     WindowKind.CREDITS -> "Credits"
-    WindowKind.CUSTOM -> "Custom window"
+    else -> "${kind.displayLabel} limit"
 }

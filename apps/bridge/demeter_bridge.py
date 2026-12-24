@@ -931,7 +931,8 @@ def print_pairing(pairing, result):
         print(f"Pairing file: {result['detail']}")
     else:
         print(f"Pairing file not delivered yet ({result['detail']}) It is retried on every run.")
-    print("Next: pair this Mac in Demeter and check the phone shows exactly this fingerprint.")
+    print("Next, on the phone: Demeter > Settings > Mac helper. Choose the "
+          "DemeterBridge folder and check it shows exactly this fingerprint.")
 
 
 def cmd_setup(args, paths):

@@ -6,6 +6,7 @@ import java.time.Duration
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 
 /**
  * Turns one screenshot's OCR into what the Screenshot Inbox should do with it. A wrong
@@ -27,7 +28,8 @@ object ScreenImporter {
     // At most four digits: no real screen is 10,000 days old, and a bigger number would
     // overflow the date arithmetic. Anything longer reads as an age Demeter couldn't tell.
     private val SCREEN_AGE = Regex(
-        """^\s*(?:last\s+)?updated\s+(?:just now|(\d{1,4})\s*(m|mins?|minutes?|h|hrs?|hours?|d|days?)\s+ago)\b""",
+        """^\s*(?:last\s+)?updated:?\s+(?:just now|less than a minute ago|""" +
+            """(?:about\s+)?(\d{1,4})\s*(m|mins?|minutes?|h|hrs?|hours?|d|days?)\s+ago)\b""",
         RegexOption.IGNORE_CASE,
     )
     private val DAYS_ONLY = Regex("""\bin\s+\d+\s*(?:days?|d)\b""", RegexOption.IGNORE_CASE)
@@ -58,13 +60,16 @@ object ScreenImporter {
      */
     fun captureOf(name: String, lastModifiedMs: Long, firstSeenModifiedMs: Long?, zone: ZoneId): Capture {
         val modified = Instant.ofEpochMilli(lastModifiedMs)
-        val named = NAME_TIME.find(name)?.destructured?.let { (y, mo, d, h, mi, s) ->
-            runCatching {
-                LocalDateTime.of(y.toInt(), mo.toInt(), d.toInt(), h.toInt(), mi.toInt(), s.toInt()).atZone(zone).toInstant()
-            }.getOrNull()
-        }
-        val at = named ?: Instant.ofEpochMilli(minOf(lastModifiedMs, firstSeenModifiedMs ?: lastModifiedMs))
+        val at = namedTime(name, zone) ?: Instant.ofEpochMilli(minOf(lastModifiedMs, firstSeenModifiedMs ?: lastModifiedMs))
         return Capture(at, changedLater = Duration.between(at, modified).abs() > EDIT_SLACK)
+    }
+
+    /** The time a picture's file name says it was taken, if it says. Pixel cameras ("PXL_") name photos in UTC. */
+    fun namedTime(name: String, zone: ZoneId): Instant? = NAME_TIME.find(name)?.destructured?.let { (y, mo, d, h, mi, s) ->
+        runCatching {
+            LocalDateTime.of(y.toInt(), mo.toInt(), d.toInt(), h.toInt(), mi.toInt(), s.toInt())
+                .atZone(if (name.startsWith("PXL_")) ZoneOffset.UTC else zone).toInstant()
+        }.getOrNull()
     }
 
     /**
@@ -108,7 +113,7 @@ object ScreenImporter {
         val observedAt = capturedAt.minus(age ?: Duration.ZERO)
         val windows = UsageScreenParser.parse(lines, observedAt, zone)
         val reason = if (age == null) {
-            "Couldn't tell how long ago this screen was updated."
+            "Couldn't tell how old these numbers are."
         } else {
             reviewReason(screen, windows, capturedAt, observedAt, zone)
         }
@@ -122,16 +127,16 @@ object ScreenImporter {
         observedAt: Instant,
         zone: ZoneId,
     ): String? {
-        val provider = screen.provider ?: return "Couldn't tell which app this usage screen is from."
+        val provider = screen.provider ?: return "Couldn't tell which tool this is from."
         if (screen.confidence != ScreenClassifier.Confidence.HIGH) {
-            return "This looks like ${provider.displayLabel}, but not clearly enough to apply on its own."
+            return "This looks like ${provider.displayLabel}, but Demeter isn't sure."
         }
-        if (windows.isEmpty()) return "Couldn't read any usage rows on this screen."
+        if (windows.isEmpty()) return "Couldn't read any limits in this picture."
         // Checked before any reason names a row: the reason is stored while the screenshot
         // waits in Review, so it must never quote a sentence from the screen.
-        if (!windows.all { isRowLabel(it.label) }) return "A row label looked like a sentence or a number, not a usage row."
+        if (!windows.all { isRowLabel(it.label) }) return "Some of the text didn't read like a limit."
         windows.groupBy { it.label.lowercase() }.values.firstOrNull { it.size > 1 }
-            ?.let { return "Two rows are both called ${it.first().label}." }
+            ?.let { return "Two limits are both called ${it.first().label}." }
 
         for (w in windows) {
             if (w.usedPercent == null && !w.exhausted) return "No percentage shown for ${w.label}."
@@ -160,12 +165,12 @@ object ScreenImporter {
             // A weekly reset weeks away is a misread date (OCR confuses "Jun" and "Jul"), not a fact.
             // A row that names its own span ("5 hour usage limit") can't reset later than that:
             // a time alone the page had already passed rolls to tomorrow, and its figure is
-            // last cycle's. (Gemini's daily "Current usage" is a session too, so the kind can't say.)
+            // last cycle's. (Gemini's "Current usage" is a session too, but names no span.)
             val furthest = LABEL_HOURS.find(w.label)?.groupValues?.get(1)?.toLongOrNull()
                 ?.let { Duration.ofHours(it).plus(SPAN_SLACK) }
                 ?: w.kind.defaultDuration?.plus(Duration.ofDays(1))
             if (furthest != null && reset.isAfter(observedAt.plus(furthest))) {
-                return "The reset for ${w.label} is further off than a ${w.kind.displayLabel.lowercase()} window allows."
+                return "The reset date for ${w.label} looks too far away to be right."
             }
         }
         return null
