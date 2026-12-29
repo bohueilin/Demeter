@@ -38,6 +38,11 @@ jobs:
           xcodebuild test -project Demeter.xcodeproj -scheme Demeter \
             -destination "id=$SIMULATOR" -retry-tests-on-failure -test-iterations 2 \
             -resultBundlePath "$RUNNER_TEMP/tests.xcresult"
+      - name: What iOS said about notifications
+        if: failure()
+        run: |
+          xcrun simctl spawn "$SIMULATOR" log show --last 30m --style compact --info --predicate \
+            'eventMessage CONTAINS[c] "authorization" AND (process == "Demeter" OR eventMessage CONTAINS "com.demeter.app")' | tail -60
       - name: Build for a real iPhone, unsigned
         run: |
           xcodebuild build -project Demeter.xcodeproj -scheme Demeter -configuration Release \

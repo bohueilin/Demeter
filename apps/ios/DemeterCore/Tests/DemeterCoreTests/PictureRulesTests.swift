@@ -134,6 +134,8 @@ struct PicturesOutcomeTests {
         #expect(PicturesOutcome(alreadyKnown: 1, tooOld: 1).message
             == "Demeter already had these numbers. 1 other picture couldn't be used.")
         #expect(PicturesOutcome(tooOld: 1).message == "This picture is too old. Its limits have reset since, so take a new one.")
+        #expect(PicturesOutcome(tooOld: 1, notUsage: 2).message
+            == "These pictures couldn't be used. Each should show a percentage and a reset date that is still to come.")
         #expect(PicturesOutcome(notUsage: 1).message
             == "This doesn't look like a usage page. It should show a percentage and a reset date.")
         // The page about pictures that need a look says the rest.

@@ -39,6 +39,10 @@ struct ReminderWordsTests {
             "Claude (Weekly limit) resets tomorrow, 10:00 AM",
             "You had 64% left 3h ago. Take a new screenshot to see what is left now.",
         ])
+        // No screenshot shows the limit only the Mac reads.
+        let fromMac = weekly.with { $0.label = "Antigravity weekly"; $0.source = .mac }
+        #expect(text(.checkUsage(left: 64), newer: fromMac)[1] == "You had 64% left 3h ago. Open Demeter to check for a newer number.")
+        #expect(text(.resetHappened, newer: fromMac)[1] == "Open Demeter to check for a newer number.")
         // Nothing seen since an earlier reset: the old number is left out.
         let noNumber = "Take a screenshot of its usage page to see what is left."
         #expect(text(.checkUsage(left: nil)) == ["Claude (Weekly limit) resets tomorrow, 10:00 AM", noNumber])

@@ -60,6 +60,9 @@ public struct PicturesOutcome: Equatable, Sendable {
             main = nil
         } else if alreadyKnown > 0 {
             main = "Demeter already had these numbers."
+        } else if unused > 1 {
+            main = "These pictures couldn't be used. Each should show a percentage and a reset date that is still to come."
+            rest = nil
         } else if tooOld > 0 {
             main = "This picture is too old. Its limits have reset since, so take a new one."
             rest = nil

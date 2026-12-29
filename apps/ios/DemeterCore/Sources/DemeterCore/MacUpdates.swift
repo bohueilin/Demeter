@@ -41,9 +41,12 @@ public struct PairedMac: Codable, Equatable, Sendable {
         let limitId: String
     }
 
+    /// When the Mac last sent something, or was paired.
+    public var lastHeardAt: Date { lastFileAt ?? pairedAt }
+
     /// "No new numbers from your Mac since Friday."; nil for the first 24 hours, as a Mac may well sleep.
     public func silence(now: Date, zone: TimeZone = .current) -> String? {
-        let last = lastFileAt ?? pairedAt
+        let last = lastHeardAt
         guard now.timeIntervalSince(last) >= .day else { return nil }
         return "No new numbers from your Mac since \(zone.format(last, zone.days(from: last, to: now) < 7 ? "EEEE" : "MMM d"))."
     }

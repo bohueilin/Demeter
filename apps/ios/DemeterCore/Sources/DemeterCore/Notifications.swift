@@ -100,6 +100,8 @@ extension Words {
         let expires = Ranking.isFullReset(window)
         let resets = (expires ? "expires " : "resets ") + TimeFormat.untilReset(resetAt, timeShown: window.resetTimeShown, now: now, zone: zone)
         let ago = TimeFormat.agoPhrase(delivery.asOf, now: now, zone: zone)
+        // Gemini's usage page doesn't show Antigravity's limit; only the Mac reads it.
+        let onlyMacKnows = window.source == .mac && Ranking.isSideQuota(window)
         switch delivery.intent {
         case .allowance(let left):
             // The amount comes first: a collapsed notification cuts a long title off.
@@ -110,7 +112,9 @@ extension Words {
         case .checkUsage(let left):
             // A number from before an earlier reset says nothing now.
             let body = if let left, window.resetAt == resetAt {
-                "You had \(left)% left \(ago). Take a new screenshot to see what is left now."
+                "You had \(left)% left \(ago). " + (onlyMacKnows ? "Open Demeter to check for a newer number." : "Take a new screenshot to see what is left now.")
+            } else if onlyMacKnows {
+                "Open Demeter to check for a newer number."
             } else {
                 "Take a screenshot of its usage page to see what is left."
             }
@@ -122,6 +126,8 @@ extension Words {
                 "\(left)% left, checked \(ago)."
             } else if cadence.kind == .startsOnUse {
                 "A new period starts when you next use it."
+            } else if onlyMacKnows {
+                "Open Demeter to check for a newer number."
             } else {
                 "Take a screenshot of its usage page to see what you have now."
             }

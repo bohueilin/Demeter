@@ -203,7 +203,7 @@ struct RecentImportsPage: View {
         let imports = model.data.recentImports(since: model.now.addingTimeInterval(-7 * 86_400))
         List {
             Section {
-                if imports.isEmpty { Text("Nothing was read in the last 7 days.") }
+                if imports.isEmpty { Text("Nothing to undo from the last 7 days.") }
                 ForEach(imports) { one in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(one.nickname).font(.headline)

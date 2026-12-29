@@ -70,6 +70,7 @@ public enum UsageScreenParser {
     private static let splitAmount = Pattern(#"(\d\s?%)\s+(?=(?:used|remaining|left)\b)"#)
     private static let usedHint = Pattern(#"%\s*u"#)
     private static let leftHint = Pattern(#"%\s*(r|l)"#)
+    private static let barePercent = Pattern(#"^\s*\d{1,3}\s?%\s*$"#)
     private static let statusBar = Pattern(#"^\s*\d{1,2}:\d{2}\b"#)
     /// "Updated 3 min ago" says how fresh the page is; it is never a row.
     private static let updated = Pattern(#"^\s*(last\s+)?updated\b"#)
@@ -84,7 +85,12 @@ public enum UsageScreenParser {
     ///   counts from it, and a date without a year takes the year nearest it.
     public static func parse(_ lines: [OcrLine], now: Date, zone: TimeZone = .current) -> [ParsedWindow] {
         let content = lines.filter { !isIgnored($0.text) }
-        let amounts = content.filter { percent.matches($0.text) }.sorted { $0.cy < $1.cy }
+        // "85%" on the clock's row is the battery, not a limit.
+        let clock = lines.filter { statusBar.matches($0.text) }.min { $0.cy < $1.cy }
+        let amounts = content.filter { line in
+            let isBattery = barePercent.matches(line.text) && clock.map { abs($0.cy - line.cy) < line.height } == true
+            return percent.matches(line.text) && !isBattery
+        }.sorted { $0.cy < $1.cy }
         guard !amounts.isEmpty else { return [] }
 
         let heights = content.map(\.height).filter { $0 > 0 }

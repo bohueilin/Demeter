@@ -86,9 +86,9 @@ No login is needed. The app makes no network requests. It is not affiliated with
 
 To try it without an AI subscription:
 1. On the first page tap "See the full example" to see the app with sample numbers.
-2. To enter your own number, tap "Use my own" on that page (or "Get started" on the first page), choose a tool, tap Continue, then "Type it in instead", and enter a percentage and a reset date.
+2. To enter your own number, tap "Use my own" on that page (or "Get started" on the first page), choose ChatGPT, tap Continue, then "Type it in instead", and enter a percentage and a reset date.
 3. Tap the bell next to a tool to choose reminders. Settings > "Send a test reminder" delivers one at once.
-4. Attached is a made-up sample screenshot. Save it to Photos, then use "Choose screenshots" in Demeter, or share it from Photos to Demeter. If Demeter asks "Is this right?", tap Save.
+4. Attached is a made-up sample screenshot. Save it to Photos, then use "Choose screenshots" in Demeter, or share it from Photos to Demeter. If Demeter asks "Is this right?", tap Save. Claude then shows 72% left. The picture works until [reset date it prints]; after that Demeter rightly says it is too old, so please use step 2.
 5. The widget "Use next" is in the widget gallery, for the Home Screen and the Lock Screen.
 6. In Shortcuts, the action "Read usage screenshot" accepts an image.
 

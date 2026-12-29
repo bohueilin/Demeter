@@ -220,7 +220,7 @@ private struct ToolRow: View {
 private struct TodayNotice: View {
     @Environment(AppModel.self) private var model
     @SceneStorage("declinedReminders") private var declined = false
-    @SceneStorage("declinedSilence") private var declinedSilence = ""
+    @SceneStorage("declinedSilence") private var declinedSilence = 0.0 // when the Mac went quiet
 
     var body: some View {
         let waiting = model.waiting.count
@@ -233,8 +233,8 @@ private struct TodayNotice: View {
             } else {
                 notice("Some of these tools are examples.", "Remove them") { model.change { $0.removeSamples() } }
             }
-        } else if let silence = model.data.mac?.silence(now: model.now), silence != declinedSilence {
-            notice(silence, "Check", decline: { declinedSilence = silence }) { model.path.append(.automaticUpdates) }
+        } else if let mac = model.data.mac, let silence = mac.silence(now: model.now), mac.lastHeardAt.timeIntervalSince1970 != declinedSilence {
+            notice(silence, "Check", decline: { declinedSilence = mac.lastHeardAt.timeIntervalSince1970 }) { model.path.append(.automaticUpdates) }
         } else if model.permission == .notDetermined, !declined, model.data.rules.contains(where: \.enabled) {
             notice("Get a reminder before a limit resets?", "Turn on", decline: { declined = true }) {
                 Task { await model.askToNotify() }

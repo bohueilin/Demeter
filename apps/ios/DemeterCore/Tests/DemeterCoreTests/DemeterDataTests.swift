@@ -248,6 +248,16 @@ struct DemeterDataTests {
         #expect(update.saved.count == 1)
     }
 
+    @Test("the battery percentage beside the clock is not a limit")
+    func battery() {
+        let bar = [
+            OcrLine("Demeter", left: 60, top: 10, right: 200, bottom: 40), OcrLine("9:41 AM", left: 330, top: 10, right: 430, bottom: 40),
+            OcrLine("85%", left: 620, top: 10, right: 680, bottom: 40),
+        ]
+        let page = UsageScreenParser.parse(Screens.claude, now: now, zone: .gmt)
+        #expect(UsageScreenParser.parse(bar + Screens.claude, now: now, zone: .gmt).map(\.label) == page.map(\.label))
+    }
+
     @Test("a waiting limit without a reset outlives the one that has reset")
     mutating func noResetStaysWaiting() {
         let page = UsageScreenParser.parseText("5 hour usage limit\n60% used\nResets in 2 hr\nWeekly usage limit\n0% used", now: now, zone: .gmt)
