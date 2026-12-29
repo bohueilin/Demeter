@@ -30,8 +30,8 @@ object FreshnessPolicy {
     }
 
     /**
-     * Whether the number may be acted on without a new look. The Mac asks some tools only every
-     * 8 hours, so its long limits stay current a little longer than that.
+     * Whether the number may be acted on without a new look. The Mac asks its tools only every
+     * 6 hours, so its long limits stay current a little longer than that.
      */
     fun isCurrent(window: UsageWindow, now: Instant): Boolean {
         val usual = ttl(window.effectiveDuration)

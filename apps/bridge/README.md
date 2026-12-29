@@ -105,11 +105,10 @@ Contract: [`docs/bridge-protocol.md`](../../docs/bridge-protocol.md). Design:
 | `antigravity` | Only with `--enable-antigravity`: `agy usage --json`, or `agy --print /usage --output-format json` before version 1.5.22 (uses no tokens) | documented |
 | `claude` | Only with `--enable-claude`: `claude -p /usage --output-format stream-json` with hooks off and no session saved | documented, experimental |
 
-Codex is read every 15 minutes. Claude Code is asked every hour, without letting it read your
-conversations (its report doesn't need them). Antigravity is asked at most every 8 hours, and again
-soon after a reset the helper knows of has passed (never twice within an hour, unless you run setup
-again). An ask that fails is tried again after an hour. In between, and when a tool can't answer, the last reading is sent again with the time it was
-really read. If a tool says its numbers are only the last known ones, they are not used.
+Every tool is asked at 5 AM, 11 AM, 5 PM and 11 PM by your Mac's clock, or when the Mac next wakes. An ask
+that fails is tried again after an hour. Claude Code is asked without letting it read your conversations
+(its report doesn't need them). In between, and when a tool can't answer, the last reading is sent again
+with the time it was really read, so a limit that resets shows no new number until the next ask. If a tool says its numbers are only the last known ones, they are not used.
 
 For each window it sends percent used (0–100), the reset time, the window length, when the
 value was read, and the plan name. If Claude Code returns no usage report (it needs

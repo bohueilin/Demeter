@@ -19,8 +19,8 @@ public enum FreshnessPolicy {
         axis(observedAt: window.observedAt, duration: window.effectiveDuration, now: now)
     }
 
-    /// Whether the number may be acted on without a new look. The Mac asks some tools only every
-    /// 8 hours, so its long limits stay current a little longer than that.
+    /// Whether the number may be acted on without a new look. The Mac asks its tools only every
+    /// 6 hours, so its long limits stay current a little longer than that.
     public static func isCurrent(_ window: UsageWindow, now: Date) -> Bool {
         let usual = ttl(window.effectiveDuration)
         let isLongFromMac = window.source == .mac && usual == ttl(7 * .day)

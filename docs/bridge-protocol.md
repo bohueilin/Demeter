@@ -143,8 +143,8 @@ window.
 
 ### How often each tool is asked
 
-Codex on every run (15 minutes). Claude Code every hour. Antigravity at most every 8 hours, and again once a
-known reset has passed since the last ask, but never twice within an hour. In between, and when an ask
+Every tool at 5:00, 11:00, 17:00 and 23:00 by the Mac's clock, or at the first run after that. The job runs
+every 15 minutes, so a missed hour is caught up, and a failed ask is tried again after an hour. In between, and when an ask
 fails, the last windows are sent again unchanged. A report that says it is a last-known or cached one
 is not used, because its real time is unknown. So `issued_at` is not when a number was read.
 

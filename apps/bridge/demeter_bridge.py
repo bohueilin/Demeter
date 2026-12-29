@@ -40,9 +40,8 @@ CODEX_TIMEOUT_S = 20
 # Minutes, in case hiding the history (see run_claude) does not work on this Mac.
 CLAUDE_TIMEOUT_S = 15 * 60
 ANTIGRAVITY_TIMEOUT_S = 120
-# How often Antigravity is asked, and how soon after a reset or a failure. Claude Code: always soon.
-ASK_INTERVAL_S = 8 * 3600
-ASK_AGAIN_SOON_S = 55 * 60  # under an hour, so that every fourth run asks
+ASK_HOURS = (5, 11, 17, 23)  # when every tool is asked, by this Mac's clock
+ASK_AGAIN_SOON_S = 55 * 60  # after a failure; under an hour, so that every fourth run asks
 ADB_TIMEOUT_S = 60
 ASK_TO_ALLOW = "macOS may be asking on the Mac's screen; choose Allow"
 BLOCKED = "macOS blocks it; allow it in System Settings > Privacy & Security > Files & Folders"
@@ -631,26 +630,35 @@ def run_claude(config, cwd):
     return [], health("claude", "unavailable", NO_CLAUDE_REPORT)
 
 
-def is_due(cache, now, interval=ASK_INTERVAL_S):
-    """Every [interval], but soon after an ask that failed or that a reset has made out of date.
-    In between, the last reading is re-sent with its original observed_at."""
+def is_due(cache, now):
+    """Once an hour in ASK_HOURS has come since the last ask, or an hour after an ask that failed."""
     asked = cache["at"]
     if asked > now:
         return True  # the Mac's clock was wrong then
-    reset_passed = any(w["resets_at"] and asked < w["resets_at"] <= now for w in cache["windows"])
-    soon = reset_passed or cache["health"]["status"] != "ok"
-    return now - asked >= (ASK_AGAIN_SOON_S if soon else interval)
+    if cache["health"][0]["status"] != "ok" and now - asked >= ASK_AGAIN_SOON_S:
+        return True
+    this_hour = datetime.fromtimestamp(now).replace(minute=0, second=0, microsecond=0)
+    hours = (this_hour - timedelta(hours=back) for back in range(24))
+    return asked < next(hour for hour in hours if hour.hour in ASK_HOURS).timestamp()
+
+
+def on_schedule(name, state, now, ask):
+    """In between, the last reading is sent again with its original observed_at."""
+    cache = state.get(name)
+    if cache and not is_due(cache, now):
+        return cache["windows"], cache["health"]
+    windows, status = ask()
+    if not windows and cache:
+        windows = cache["windows"]  # a phone may not have seen them yet
+    state[name] = {"at": now, "windows": windows, "health": status}
+    return windows, status
 
 
 def collect_claude(config, state, cwd, now):
-    cache = state.get("claude_cache")
-    if cache and not is_due(cache, now, ASK_AGAIN_SOON_S):
-        return cache["windows"], [cache["health"]]
-    windows, status = run_claude(config, cwd)
-    if not windows and cache:
-        windows = cache["windows"]  # a phone may not have seen them yet
-    state["claude_cache"] = {"at": now, "windows": windows, "health": status}
-    return windows, [status]
+    def ask():
+        windows, status = run_claude(config, cwd)
+        return windows, [status]
+    return on_schedule("claude_cache", state, now, ask)
 
 
 def has_usage_command(agy):
@@ -698,34 +706,27 @@ def collect_antigravity(config, state, cwd, now):
     keeps starting Google sign-ins."""
     if state.get("antigravity_signed_out"):
         return [], [health("antigravity", "unavailable", ANTIGRAVITY_SIGNED_OUT)]
-    cache = state.get("antigravity_cache")
-    if cache and not is_due(cache, now):
-        return cache["windows"], [cache["health"]]
-    windows, status, signed_out = run_antigravity(config, cwd)
-    if signed_out:
-        state["antigravity_signed_out"] = True
-    elif not windows and cache:
-        windows = cache["windows"]  # a phone may not have seen them yet
-    state["antigravity_cache"] = {"at": now, "windows": windows, "health": status}
-    return windows, [status]
+
+    def ask():
+        windows, status, signed_out = run_antigravity(config, cwd)
+        if signed_out:
+            state["antigravity_signed_out"] = True
+        return windows, [status]
+    return on_schedule("antigravity_cache", state, now, ask)
 
 
 def collect_all(config, state, paths, sessions_dir=None):
-    windows, collectors = collect_codex(config, sessions_dir or default_sessions_dir())
+    readings = [on_schedule("codex_cache", state, int(time.time()), lambda: collect_codex(
+        config, sessions_dir or default_sessions_dir()))]
     if config.get("enable_claude"):
-        more, status = collect_claude(config, state, paths.state_dir, int(time.time()))
-        windows += more
-        collectors += status
+        readings.append(collect_claude(config, state, paths.state_dir, int(time.time())))
     if config.get("enable_antigravity"):
-        more, status = collect_antigravity(config, state, paths.state_dir, int(time.time()))
-        windows += more
-        collectors += status
-    unique, seen = [], set()
-    for w in windows:
-        if window_key(w) not in seen:
-            seen.add(window_key(w))
-            unique.append(w)
-    return unique, collectors
+        readings.append(collect_antigravity(config, state, paths.state_dir, int(time.time())))
+    unique = {}
+    for windows, _ in readings:
+        for w in windows:
+            unique.setdefault(window_key(w), w)
+    return list(unique.values()), [status for _, statuses in readings for status in statuses]
 
 
 # ---------------------------------------------------------------- carriers
@@ -1011,7 +1012,7 @@ def launchagent_state(paths):
     if not os.path.exists(paths.plist):
         return "not installed"
     loaded = _launchctl("print", f"gui/{os.getuid()}/{LABEL}").returncode == 0
-    return "loaded, runs every 15 minutes" if loaded else "installed but not loaded"
+    return "loaded, asks your tools at 5 AM, 11 AM, 5 PM and 11 PM" if loaded else "installed but not loaded"
 
 
 def _plist_is_ours(paths):
@@ -1132,7 +1133,7 @@ def cmd_setup(args, paths):
         state.setdefault("bridge_id", str(uuid.uuid4()))
         state.setdefault("seq", 0)
         state.setdefault("created_at", int(time.time()))
-        for stale in ("claude_cache", "antigravity_cache", "antigravity_signed_out"):
+        for stale in ("codex_cache", "claude_cache", "antigravity_cache", "antigravity_signed_out"):
             state.pop(stale, None)  # setup is how a new sign-in or parser takes effect
         write_json(paths.config, config)
         write_json(paths.state, state)
@@ -1148,7 +1149,7 @@ def cmd_setup(args, paths):
     if args.no_launchagent:
         print("No LaunchAgent installed: run 'demeter_bridge.py run' yourself to send a snapshot.")
     else:
-        print("Snapshots are sent every 15 minutes. Check with: demeter_bridge.py status")
+        print("Your tools are asked now, then at 5 AM, 11 AM, 5 PM and 11 PM. Check with: demeter_bridge.py status")
     return 0
 
 
@@ -1319,9 +1320,9 @@ def build_parser():
                        help="adb: send over USB, as well as to any folder given above "
                             "(default: folder if one is given, else adb)")
     setup.add_argument("--enable-claude", action="store_true",
-                       help="also read Claude Code's usage report (every hour)")
+                       help="also read Claude Code's usage report")
     setup.add_argument("--enable-antigravity", action="store_true",
-                       help="also read Gemini limits from the Antigravity CLI (a few times a day)")
+                       help="also read Gemini limits from the Antigravity CLI")
     setup.add_argument("--no-launchagent", action="store_true",
                        help="do not schedule runs; run it yourself")
     setup.add_argument("--rekey", action="store_true",

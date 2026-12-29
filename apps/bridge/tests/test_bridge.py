@@ -55,6 +55,11 @@ def utc(text):
                .timestamp())
 
 
+def at(hour, minute=0):
+    """A time on this Mac's clock, counted from one midnight."""
+    return int(datetime(2026, 12, 28).timestamp()) + hour * 3600 + minute * 60
+
+
 def openssl_verifies(spki_der, payload, sig, workdir):
     pem = "-----BEGIN PUBLIC KEY-----\n" + "\n".join(
         textwrap.wrap(base64.b64encode(spki_der).decode(), 64)) + "\n-----END PUBLIC KEY-----\n"
@@ -341,31 +346,42 @@ class ClaudeTests(TempCase):
                               "--settings", '{"disableAllHooks":true}',
                               "--no-session-persistence", "--strict-mcp-config"])
 
-    def test_asked_hourly_and_resends_the_original_reading(self):
+    def test_resends_the_original_reading_until_the_next_ask(self):
         claude_log = self.path("claude.jsonl")
         self.env(FAKE_CLAUDE_LOG=claude_log,
                  FAKE_CLAUDE_OUTPUT=os.path.join(FIXTURES, "claude-usage-report.jsonl"))
         state, config = {}, {"claude_path": FAKE_CLAUDE}
-        first, _ = bridge.collect_claude(config, state, self.tmp, 1000)
-        again, status = bridge.collect_claude(config, state, self.tmp, 1000 + 45 * 60)
+        first, _ = bridge.collect_claude(config, state, self.tmp, at(11))
+        again, status = bridge.collect_claude(config, state, self.tmp, at(16, 59))
         self.assertEqual(again, first)
         self.assertEqual(status, [{"id": "claude", "status": "ok", "detail": None}])
-        bridge.collect_claude(config, state, self.tmp, 1000 + 3600)
+        bridge.collect_claude(config, state, self.tmp, at(17))
         with open(claude_log) as f:
             self.assertEqual(len(f.readlines()), 2)
 
-    def test_asked_again_after_a_reset_but_never_twice_in_an_hour(self):
-        def due(resets_at, now, status="ok"):
-            return bridge.is_due({"at": 10000, "health": {"status": status},
-                                  "windows": [{"resets_at": None}, {"resets_at": resets_at}]}, now)
-        self.assertFalse(due(10600, 13299))  # reset passed, but asked less than an hour ago
-        self.assertTrue(due(10600, 13300))
-        self.assertFalse(due(20000, 19999))
-        self.assertTrue(due(20000, 20000))
-        self.assertFalse(due(9000, 20000))   # already over when it was read: nothing new to learn
-        self.assertFalse(due(None, 13299, "error"))
-        self.assertTrue(due(None, 13300, "error"))
-        self.assertTrue(due(None, 9999))     # asked while the Mac's clock was ahead
+    def test_each_tool_keeps_only_its_own_reading_for_later(self):
+        self.env(FAKE_CODEX_LOG=self.path("rpc.jsonl"), FAKE_CODEX_RESULT=json.dumps(LIVE_RESULT),
+                 FAKE_CLAUDE_LOG=self.path("claude.jsonl"),
+                 FAKE_CLAUDE_OUTPUT=os.path.join(FIXTURES, "claude-usage-report.jsonl"))
+        state = {}
+        config = {"codex_path": FAKE_CODEX, "claude_path": FAKE_CLAUDE, "enable_claude": True}
+        paths = mock.Mock(state_dir=self.tmp)
+        first = bridge.collect_all(config, state, paths, self.path("none"))
+        self.assertEqual({w["collector"] for w in state["codex_cache"]["windows"]}, {"codex"})
+        self.assertEqual([c["id"] for c in state["codex_cache"]["health"]], ["codex"])
+        self.assertEqual(bridge.collect_all(config, state, paths, self.path("none")), first)
+
+    def test_asked_at_5_11_17_and_23_and_an_hour_after_a_failure(self):
+        def due(asked, now, status="ok"):
+            return bridge.is_due({"at": asked, "health": [{"status": status}]}, now)
+        day = [now for now in range(at(0), at(24), 900) if due(now - 900, now)]
+        self.assertEqual(day, [at(5), at(11), at(17), at(23)])
+        self.assertFalse(due(at(23), at(28, 59)))  # not again before 5 the next morning
+        self.assertTrue(due(at(23), at(29)))
+        self.assertTrue(due(at(4), at(9)))         # the Mac slept through 5 o'clock
+        self.assertFalse(due(at(12), at(12, 54), "error"))
+        self.assertTrue(due(at(12), at(12, 55), "error"))
+        self.assertTrue(due(at(12), at(11, 59)))   # asked while the Mac's clock was ahead
 
     def test_a_last_known_report_is_not_dated_as_new(self):
         output = self.path("last-known.jsonl")
@@ -374,7 +390,7 @@ class ClaudeTests(TempCase):
                     + json.dumps({"type": "result", "result": "Showing last-known usage"}))
         self.env(FAKE_CLAUDE_LOG=self.path("claude.jsonl"), FAKE_CLAUDE_OUTPUT=output)
         earlier = [{"resets_at": None, "observed_at": 1000}]
-        state = {"claude_cache": {"at": 1000, "windows": earlier, "health": {"status": "ok"}}}
+        state = {"claude_cache": {"at": 1000, "windows": earlier, "health": [{"status": "ok"}]}}
         windows, [status] = bridge.collect_claude({"claude_path": FAKE_CLAUDE}, state, self.tmp,
                                                   1000 + 8 * 3600)
         self.assertEqual((windows, status["status"]), (earlier, "error"))
@@ -429,15 +445,6 @@ class AntigravityTests(TempCase):
             self.assertIn("signed out", status[0]["detail"])
         self.assertEqual(len(self.runs()), 1)
 
-    def test_asked_every_8_hours(self):
-        out = self.path("out.json")
-        with open(out, "w") as f:
-            json.dump(self.report(0.5, "2099-12-27T10:00:00Z"), f)
-        config, state = self.fake(f"/bin/cat '{out}'"), {}
-        for now, runs in ((1000, 1), (1000 + 8 * 3600 - 1, 1), (1000 + 8 * 3600, 2)):
-            windows, status = bridge.collect_antigravity(config, state, self.tmp, now)
-            self.assertEqual((len(windows), status[0]["status"], len(self.runs())), (2, "ok", runs))
-
     def test_only_a_version_with_the_usage_command_is_given_it(self):
         old = "--print /usage --output-format json --print-timeout 40s"
         for version, args in (("1.5.21", old), ("1.5.22", "usage --json"), ("unknown", old)):
@@ -446,7 +453,7 @@ class AntigravityTests(TempCase):
 
     def test_a_failed_ask_keeps_the_last_reading(self):
         earlier = [{"resets_at": None, "observed_at": 1000}]
-        state = {"antigravity_cache": {"at": 1000, "windows": earlier, "health": {"status": "ok"}}}
+        state = {"antigravity_cache": {"at": 1000, "windows": earlier, "health": [{"status": "ok"}]}}
         windows, [status] = bridge.collect_antigravity(self.fake("exit 1"), state, self.tmp,
                                                        1000 + 8 * 3600)
         self.assertEqual((windows, status["status"]), (earlier, "unavailable"))
