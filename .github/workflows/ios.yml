@@ -14,7 +14,7 @@ jobs:
           - { machine: macos-26, xcode: "26.6" }
           - { machine: xcode-27, xcode: "27.3" }
     runs-on: ${{ matrix.machine }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
     defaults:
@@ -32,33 +32,44 @@ jobs:
           print(*devices, sep="\n", file=sys.stderr)
           for name, wanted in ("IPHONE", "Pro Max$"), ("IPAD", "^iPad Pro 13"):
               print(name + "=" + max(d for d in devices if re.search(wanted, d[1]))[2])' | tee devices.env >> "$GITHUB_ENV"
+          mkdir "$RUNNER_TEMP/results"
           source devices.env
           xcrun simctl bootstatus "$IPHONE" -b
           xcrun simctl bootstatus "$IPAD" -b
-      # Apple may review an iPhone app on an iPad, so both are tested.
-      - name: Test on both
+      - name: Test on the iPhone
         run: |
           xcodebuild test -project Demeter.xcodeproj -scheme Demeter \
-            -destination "id=$IPHONE" -destination "id=$IPAD" -disable-concurrent-destination-testing \
+            -destination "id=$IPHONE" -destination-timeout 300 \
             -retry-tests-on-failure -test-iterations 2 \
-            -resultBundlePath "$RUNNER_TEMP/tests.xcresult"
+            -resultBundlePath "$RUNNER_TEMP/results/iphone.xcresult"
       - name: What iOS said about notifications
         if: failure()
         run: |
           xcrun simctl bootstatus "$IPHONE" -b
           xcrun simctl spawn "$IPHONE" log show --last 40m --style compact --info --debug --predicate \
-            'eventMessage CONTAINS[c] "authoriz" AND (process == "Demeter" OR (subsystem BEGINSWITH "com.apple.UserNotifications" AND eventMessage CONTAINS "demeter"))' | cut -c1-400 | tail -60
+            'eventMessage CONTAINS[c] "authoriz" AND (process == "Demeter" OR eventMessage CONTAINS[c] "demeter")' | cut -c1-400 | tail -150
+      # Apple may review an iPhone app on an iPad.
+      - name: Test on the iPad
+        if: success() || failure()
+        run: |
+          xcodebuild test -project Demeter.xcodeproj -scheme Demeter \
+            -destination "id=$IPAD" -destination-timeout 300 \
+            -retry-tests-on-failure -test-iterations 2 \
+            -resultBundlePath "$RUNNER_TEMP/results/ipad.xcresult"
       - name: Build for a real iPhone, unsigned
         run: |
           xcodebuild build -project Demeter.xcodeproj -scheme Demeter -configuration Release \
             -destination "generic/platform=iOS" CODE_SIGNING_ALLOWED=NO
       - name: Collect the pictures
         if: always()
-        run: xcrun xcresulttool export attachments --path "$RUNNER_TEMP/tests.xcresult" --output-path "$RUNNER_TEMP/pictures"
+        run: |
+          for device in iphone ipad; do
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/results/$device.xcresult" --output-path "$RUNNER_TEMP/pictures/$device" || true
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: pictures-and-results-${{ matrix.xcode }}
           path: |
             ${{ runner.temp }}/pictures
-            ${{ runner.temp }}/tests.xcresult
+            ${{ runner.temp }}/results

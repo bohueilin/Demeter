@@ -168,15 +168,17 @@ struct Bell: View {
     }
 }
 
-/// Says so when notifications were refused, and how to change that. Otherwise empty.
+/// Says so when notifications were refused or iOS couldn't ask, and how to change that. Otherwise empty.
 struct PermissionNotice: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
 
     var body: some View {
-        if model.permission == .denied {
+        let couldNotAsk = model.permission == .notDetermined && model.couldNotAsk
+        if model.permission == .denied || couldNotAsk {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Notifications are off for Demeter, so no reminder can appear.")
+                Text(couldNotAsk ? "iOS couldn't ask you about notifications. Try again in a moment."
+                     : "Notifications are off for Demeter, so no reminder can appear.")
                 Button("Turn them on in Settings") { openURL(URL(string: UIApplication.openNotificationSettingsURLString)!) }
                     .buttonStyle(.borderless).frame(minHeight: 44)
             }

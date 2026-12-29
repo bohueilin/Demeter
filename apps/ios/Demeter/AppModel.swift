@@ -1,4 +1,5 @@
 import DemeterCore
+import OSLog
 import PhotosUI
 import SwiftUI
 import UserNotifications
@@ -22,6 +23,8 @@ final class AppModel {
     /// Why the Mac's file couldn't be read, or wasn't used before a Mac was paired.
     var macProblem: String?
     var permission = UNAuthorizationStatus.notDetermined
+    /// iOS failed to ask for permission, so the person saw no question.
+    private(set) var couldNotAsk = false
     var message: Message?
     var path: [Page] = []
     var sheet: Sheet?
@@ -161,7 +164,13 @@ final class AppModel {
 
     func askToNotify() async {
         guard permission == .notDetermined else { return }
-        _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+        do {
+            _ = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+            couldNotAsk = false
+        } catch {
+            Logger().error("authorization request failed: \(error, privacy: .public)")
+            couldNotAsk = true
+        }
         permission = await Reminders.permission()
         load() // iOS refused every reminder until now
     }
