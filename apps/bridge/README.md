@@ -104,7 +104,8 @@ Contract: [`docs/bridge-protocol.md`](../../docs/bridge-protocol.md). Design:
 | `antigravity` | Only with `--enable-antigravity`: `agy usage --json`, or `agy --print /usage --output-format json` before version 1.5.22 (uses no tokens) | documented |
 | `claude` | Only with `--enable-claude`: `claude -p /usage --output-format stream-json` with hooks off and no session saved | documented, experimental |
 
-Codex is read every 15 minutes. Claude Code and Antigravity are asked at most every 8 hours, and again
+Codex is read every 15 minutes. Claude Code is asked every hour, without letting it read your
+conversations (its report doesn't need them). Antigravity is asked at most every 8 hours, and again
 soon after a reset the helper knows of has passed (never twice within an hour, unless you run setup
 again). An ask that fails is tried again after an hour. In between, and when a tool can't answer, the last reading is sent again with the time it was
 really read. If a tool says its numbers are only the last known ones, they are not used.

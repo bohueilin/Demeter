@@ -340,16 +340,16 @@ class ClaudeTests(TempCase):
                               "--settings", '{"disableAllHooks":true}',
                               "--no-session-persistence", "--strict-mcp-config"])
 
-    def test_asked_every_8_hours_and_resends_the_original_reading(self):
+    def test_asked_hourly_and_resends_the_original_reading(self):
         claude_log = self.path("claude.jsonl")
         self.env(FAKE_CLAUDE_LOG=claude_log,
                  FAKE_CLAUDE_OUTPUT=os.path.join(FIXTURES, "claude-usage-report.jsonl"))
         state, config = {}, {"claude_path": FAKE_CLAUDE}
         first, _ = bridge.collect_claude(config, state, self.tmp, 1000)
-        again, status = bridge.collect_claude(config, state, self.tmp, 1000 + 8 * 3600 - 1)
+        again, status = bridge.collect_claude(config, state, self.tmp, 1000 + 45 * 60)
         self.assertEqual(again, first)
         self.assertEqual(status, [{"id": "claude", "status": "ok", "detail": None}])
-        bridge.collect_claude(config, state, self.tmp, 1000 + 8 * 3600)
+        bridge.collect_claude(config, state, self.tmp, 1000 + 3600)
         with open(claude_log) as f:
             self.assertEqual(len(f.readlines()), 2)
 
@@ -357,13 +357,13 @@ class ClaudeTests(TempCase):
         def due(resets_at, now, status="ok"):
             return bridge.is_due({"at": 10000, "health": {"status": status},
                                   "windows": [{"resets_at": None}, {"resets_at": resets_at}]}, now)
-        self.assertFalse(due(10600, 13599))  # reset passed, but asked less than an hour ago
-        self.assertTrue(due(10600, 13600))
+        self.assertFalse(due(10600, 13299))  # reset passed, but asked less than an hour ago
+        self.assertTrue(due(10600, 13300))
         self.assertFalse(due(20000, 19999))
         self.assertTrue(due(20000, 20000))
         self.assertFalse(due(9000, 20000))   # already over when it was read: nothing new to learn
-        self.assertFalse(due(None, 13599, "error"))
-        self.assertTrue(due(None, 13600, "error"))
+        self.assertFalse(due(None, 13299, "error"))
+        self.assertTrue(due(None, 13300, "error"))
         self.assertTrue(due(None, 9999))     # asked while the Mac's clock was ahead
 
     def test_a_last_known_report_is_not_dated_as_new(self):
@@ -622,6 +622,15 @@ class CarrierTests(TempCase):
         with open(target) as f:
             self.assertEqual(f.read(), "{}")
         self.assertEqual(bridge.deliver_folder(self.path("missing"), [])["status"], "skipped")
+
+    def test_a_folder_that_never_answers_does_not_stop_the_helper(self):
+        folder = self.path("synced")
+        os.mkdir(folder)
+        os.mkfifo(os.path.join(folder, "demeter-bridge.json"))  # opening it waits for a reader
+        with mock.patch.object(bridge, "FOLDER_TIMEOUT_S", 1):
+            result = bridge.deliver_folder(folder, [("demeter-bridge.json", self.file)])
+        self.assertEqual(result["status"], "failed")
+        self.assertIn("choose Allow", result["detail"])
 
     def test_folder_and_phone_are_both_served_and_neither_stops_the_other(self):
         folder, files = self.path("synced"), [("demeter-bridge.json", self.file)]
@@ -930,6 +939,7 @@ class CommandTests(TempCase):
         self.assertEqual(plist["Label"], "com.demeter.bridge")
         self.assertEqual(plist["ProgramArguments"],
                          ["/usr/bin/python3", paths.installed_script, "run", "--home", self.home])
+        self.assertTrue(plist["MaterializeDatalessFiles"])
         self.assertEqual(plist["StartCalendarInterval"],
                          [{"Minute": 0}, {"Minute": 15}, {"Minute": 30}, {"Minute": 45}])
         self.assertEqual(plist["StandardOutPath"], paths.log)

@@ -28,7 +28,7 @@ reset times, plan name and the Mac's name, in the person's own cloud. Say so in 
   failing does not stop the other. Existing configs keep working unchanged.
 - Folder delivery overwrites the same file IN PLACE (open, write, truncate, fsync), never temp + rename:
   a cloud app may treat a rename as a new file, and the phone would lose it.
-- Claude and Antigravity are asked at most every 8 hours, and again soon after a known reset has passed
+- (Later: Claude every hour, as hiding its history made an ask take seconds.) Claude and Antigravity are asked at most every 8 hours, and again soon after a known reset has passed
   (never twice within an hour). In between, the last reading is sent with its ORIGINAL read time.
   Output that says it is a last-known/cached reading must not be dated as new. Codex stays as it is.
 - Prefer `agy usage --json` when the installed version supports it; else keep today's way.

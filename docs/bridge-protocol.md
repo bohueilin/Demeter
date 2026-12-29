@@ -143,7 +143,7 @@ window.
 
 ### How often each tool is asked
 
-Codex on every run (15 minutes). Claude Code and Antigravity at most every 8 hours, and again once a
+Codex on every run (15 minutes). Claude Code every hour. Antigravity at most every 8 hours, and again once a
 known reset has passed since the last ask, but never twice within an hour. In between, and when an ask
 fails, the last windows are sent again unchanged. A report that says it is a last-known or cached one
 is not used, because its real time is unknown. So `issued_at` is not when a number was read.

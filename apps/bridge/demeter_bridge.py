@@ -36,13 +36,15 @@ PYTHON = "/usr/bin/python3"
 
 LOG_LIMIT_BYTES = 1024 * 1024
 CODEX_TIMEOUT_S = 20
-# Claude Code reads a week of its own history before it answers: minutes for a heavy user.
+# Minutes, in case hiding the history (see run_claude) does not work on this Mac.
 CLAUDE_TIMEOUT_S = 15 * 60
 ANTIGRAVITY_TIMEOUT_S = 120
-# How often Claude Code and Antigravity are asked; see is_due.
+# How often Antigravity is asked, and how soon after a reset or a failure. Claude Code: always soon.
 ASK_INTERVAL_S = 8 * 3600
-ASK_AGAIN_SOON_S = 3600
+ASK_AGAIN_SOON_S = 55 * 60  # under an hour, so that every fourth run asks
 ADB_TIMEOUT_S = 60
+ASK_TO_ALLOW = "macOS may be asking on the Mac's screen; choose Allow"
+FOLDER_TIMEOUT_S = 180  # long enough for someone at the Mac to answer a macOS permission question
 
 USER_HOME = os.path.expanduser("~")
 DEFAULT_STATE_DIR = os.path.join(USER_HOME, "Library", "Application Support", "DemeterBridge")
@@ -57,6 +59,9 @@ TOOL_DIRS = [os.path.join(USER_HOME, ".local", "bin"), "/opt/homebrew/bin", "/us
 CLAUDE_ARGS = ["-p", "/usage", "--output-format", "stream-json", "--verbose",
                "--settings", '{"disableAllHooks":true}', "--no-session-persistence",
                "--strict-mcp-config"]  # no MCP config given: starts none of the user's servers
+SANDBOX = "/usr/bin/sandbox-exec"
+HIDE_CLAUDE_HISTORY = ("(version 1)(allow default)(deny file-read* (subpath "
+                       + json.dumps(os.path.join(USER_HOME, ".claude", "projects"), ensure_ascii=False) + "))")
 # The report names a limit by `kind` and, in newer versions, its length by `group`.
 CLAUDE_MINUTES = {"session": 300, "five_hour": 300, "weekly": 10080, "seven_day": 10080,
                   "weekly_all": 10080, "weekly_scoped": 10080}
@@ -599,8 +604,13 @@ def run_claude(config, cwd):
     claude = find_tool("claude", config.get("claude_path"))
     if claude is None:
         return [], health("claude", "unavailable", "Claude Code is not installed on this Mac.")
+    command = [claude] + CLAUDE_ARGS
+    if os.path.exists(SANDBOX):
+        # /usage first reads a week of conversations, which took a heavy user minutes. The limits
+        # do not need them, so they are hidden from this one command.
+        command = [SANDBOX, "-p", HIDE_CLAUDE_HISTORY] + command
     try:
-        result = subprocess.run([claude] + CLAUDE_ARGS, stdin=subprocess.DEVNULL,
+        result = subprocess.run(command, stdin=subprocess.DEVNULL,
                                 capture_output=True, timeout=CLAUDE_TIMEOUT_S, cwd=cwd)
     except subprocess.TimeoutExpired:
         return [], health("claude", "error",
@@ -618,20 +628,20 @@ def run_claude(config, cwd):
     return [], health("claude", "unavailable", NO_CLAUDE_REPORT)
 
 
-def is_due(cache, now):
-    """Every 8 hours, but an hour after an ask that failed or that a reset has made out of date.
+def is_due(cache, now, interval=ASK_INTERVAL_S):
+    """Every [interval], but soon after an ask that failed or that a reset has made out of date.
     In between, the last reading is re-sent with its original observed_at."""
     asked = cache["at"]
     if asked > now:
         return True  # the Mac's clock was wrong then
     reset_passed = any(w["resets_at"] and asked < w["resets_at"] <= now for w in cache["windows"])
     soon = reset_passed or cache["health"]["status"] != "ok"
-    return now - asked >= (ASK_AGAIN_SOON_S if soon else ASK_INTERVAL_S)
+    return now - asked >= (ASK_AGAIN_SOON_S if soon else interval)
 
 
 def collect_claude(config, state, cwd, now):
     cache = state.get("claude_cache")
-    if cache and not is_due(cache, now):
+    if cache and not is_due(cache, now, ASK_AGAIN_SOON_S):
         return cache["windows"], [cache["health"]]
     windows, status = run_claude(config, cwd)
     if not windows and cache:
@@ -834,10 +844,22 @@ def deliver_adb(config, files):
     return delivery("delivered", f"Delivered to phone {wanted or serial}{over}.", serial)
 
 
+def notify_mac(text):
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        subprocess.run(["/usr/bin/osascript", "-e", f'display notification {json.dumps(text)} with title "Demeter"'],
+                       capture_output=True, timeout=10)
+
+
 def deliver_folder(folder, files):
-    if not folder or not os.path.isdir(folder):
-        return delivery("skipped", f"The folder {folder} is not available.")
+    def give_up(*_):
+        raise TimeoutError(None, ASK_TO_ALLOW)
+
+    # Touching a cloud folder waits for as long as macOS shows its permission question.
+    signal.signal(signal.SIGALRM, give_up)
+    signal.alarm(FOLDER_TIMEOUT_S)
     try:
+        if not folder or not os.path.isdir(folder):
+            return delivery("skipped", f"The folder {folder} is not available.")
         for name, local in files:
             with open(local, "rb") as f:
                 data = f.read()
@@ -850,6 +872,8 @@ def deliver_folder(folder, files):
                 os.fsync(f.fileno())
     except OSError as e:
         return delivery("failed", f"Could not write into {folder}: {e.strerror}.", folder)
+    finally:
+        signal.alarm(0)
     return delivery("delivered", f"Delivered to {folder}.", folder)
 
 
@@ -908,6 +932,9 @@ def launchagent_plist(paths):
         "EnvironmentVariables": {"PATH": ":".join(TOOL_DIRS + ["/usr/bin", "/bin", "/usr/sbin",
                                                                "/sbin"])},
         "ProcessType": "Background",
+        # A cloud app may keep only the cloud's copy of a file it has synced. Without this, macOS
+        # refuses to bring it back for a background job, and every later write fails.
+        "MaterializeDatalessFiles": True,
     }
 
 
@@ -1110,6 +1137,9 @@ def cmd_run(args, paths, sessions_dir=None):
             state["pairing_delivered"] = True
         state["last_run"] = {"at": payload["issued_at"], "seq": payload["seq"],
                              "windows": windows, "collectors": collectors}
+        blocked = ASK_TO_ALLOW in result["detail"]
+        if blocked and ASK_TO_ALLOW not in (state.get("last_delivery") or {}).get("detail", ""):
+            notify_mac("Demeter couldn't write to your cloud folder. If macOS asks about access, choose Allow.")
         state["last_delivery"] = dict(result, at=int(time.time()))
         write_json(paths.state, state)
     health_text = ", ".join(f"{c['id']} {c['status']}" for c in collectors)
@@ -1237,7 +1267,7 @@ def build_parser():
                        help="adb: send over USB, as well as to any folder given above "
                             "(default: folder if one is given, else adb)")
     setup.add_argument("--enable-claude", action="store_true",
-                       help="also read Claude Code's usage report (a few times a day)")
+                       help="also read Claude Code's usage report (every hour)")
     setup.add_argument("--enable-antigravity", action="store_true",
                        help="also read Gemini limits from the Antigravity CLI (a few times a day)")
     setup.add_argument("--no-launchagent", action="store_true",
