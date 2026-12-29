@@ -42,7 +42,10 @@ enum class WindowKind(val displayLabel: String, val defaultDuration: Duration?) 
     WEEKLY("Weekly", Duration.ofDays(7)),
     MONTHLY("Monthly", Duration.ofDays(30)),
     CREDITS("Credits", null),
-    CUSTOM("Other", null),
+    CUSTOM("Other", null);
+
+    /** What a limit of this kind is called unless the person names it. */
+    val usualName: String get() = if (this == CREDITS) displayLabel else "$displayLabel limit"
 }
 
 /**

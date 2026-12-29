@@ -36,16 +36,20 @@ PYTHON = "/usr/bin/python3"
 
 LOG_LIMIT_BYTES = 1024 * 1024
 CODEX_TIMEOUT_S = 20
-CLAUDE_TIMEOUT_S = 60
-CLAUDE_MIN_INTERVAL_S = 3600  # the design allows the Claude collector at most hourly
-ANTIGRAVITY_TIMEOUT_S = 45
-ANTIGRAVITY_MIN_INTERVAL_S = 3600
+# Claude Code reads a week of its own history before it answers: minutes for a heavy user.
+CLAUDE_TIMEOUT_S = 15 * 60
+ANTIGRAVITY_TIMEOUT_S = 120
+# How often Claude Code and Antigravity are asked; see is_due.
+ASK_INTERVAL_S = 8 * 3600
+ASK_AGAIN_SOON_S = 3600
 ADB_TIMEOUT_S = 60
 
 USER_HOME = os.path.expanduser("~")
 DEFAULT_STATE_DIR = os.path.join(USER_HOME, "Library", "Application Support", "DemeterBridge")
 DEFAULT_LOG_DIR = os.path.join(USER_HOME, "Library", "Logs", "DemeterBridge")
 LAUNCH_AGENTS_DIR = os.path.join(USER_HOME, "Library", "LaunchAgents")
+ICLOUD_DRIVE = os.path.join(USER_HOME, "Library", "Mobile Documents", "com~apple~CloudDocs")
+CLOUD_STORAGE = os.path.join(USER_HOME, "Library", "CloudStorage")
 SDK_ADB = os.path.join(USER_HOME, "Library", "Android", "sdk", "platform-tools", "adb")
 # launchd starts jobs with a bare PATH; these are where codex, claude and adb usually live.
 TOOL_DIRS = [os.path.join(USER_HOME, ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin"]
@@ -56,13 +60,17 @@ CLAUDE_ARGS = ["-p", "/usage", "--output-format", "stream-json", "--verbose",
 # The report names a limit by `kind` and, in newer versions, its length by `group`.
 CLAUDE_MINUTES = {"session": 300, "five_hour": 300, "weekly": 10080, "seven_day": 10080,
                   "weekly_all": 10080, "weekly_scoped": 10080}
-ANTIGRAVITY_ARGS = ["--print", "/usage", "--output-format", "json", "--print-timeout", "40s"]
+ANTIGRAVITY_ARGS = ["usage", "--json"]
+ANTIGRAVITY_USAGE_SINCE = (1, 5, 22)  # an older agy could take "usage" for a prompt
+ANTIGRAVITY_OLD_ARGS = ["--print", "/usage", "--output-format", "json", "--print-timeout", "40s"]
 ANTIGRAVITY_MINUTES = {"5h": 300, "weekly": 10080}
 # An unused window's reset slides: it is always "one full window from now".
 SLIDING_RESET_TOLERANCE_S = 300
 ANTIGRAVITY_SIGNED_OUT = ("Antigravity is signed out. Run agy in Terminal to sign in, then run "
-                          "this bridge's setup again.")
+                          "the Mac helper's setup again.")
 NO_CLAUDE_REPORT = "Claude Code returned no usage report for this login."
+# Claude Code says "Showing last-known usage" when it could not refresh; nothing says how old it is.
+LAST_KNOWN = re.compile(r"last[- ]known|cached (usage|quota|limits|reading)", re.IGNORECASE)
 
 
 class BridgeError(Exception):
@@ -205,12 +213,15 @@ def encode_payload(payload):
     return json.dumps(payload, separators=(",", ":")).encode("utf-8")
 
 
-def build_envelope(key_path, key_id, payload_bytes):
+def build_envelope(key_path, key_id, payload_bytes, pairing):
+    """`pairing` is outside the signature: it only offers the key, so this one file can also pair a
+    phone. Trust still comes from the person comparing the fingerprint."""
     return {
         "format": ENVELOPE_FORMAT,
         "key_id": key_id,
         "payload": b64(payload_bytes),
         "sig": b64(sign(key_path, payload_bytes)),
+        "pairing": pairing,
     }
 
 
@@ -593,10 +604,13 @@ def run_claude(config, cwd):
                                 capture_output=True, timeout=CLAUDE_TIMEOUT_S, cwd=cwd)
     except subprocess.TimeoutExpired:
         return [], health("claude", "error",
-                          f"Claude Code did not finish within {CLAUDE_TIMEOUT_S} seconds.")
+                          f"Claude Code did not finish within {CLAUDE_TIMEOUT_S // 60} minutes.")
     except OSError as e:
         return [], health("claude", "error", f"Claude Code could not start: {e.strerror}.")
-    windows = claude_windows_from_stream(result.stdout.decode("utf-8", "replace"), int(time.time()))
+    text = result.stdout.decode("utf-8", "replace")
+    if LAST_KNOWN.search(text):
+        return [], health("claude", "error", "Claude Code had only an old usage report.")
+    windows = claude_windows_from_stream(text, int(time.time()))
     if windows:
         return windows, health("claude", "ok")
     if result.returncode != 0:
@@ -604,14 +618,33 @@ def run_claude(config, cwd):
     return [], health("claude", "unavailable", NO_CLAUDE_REPORT)
 
 
+def is_due(cache, now):
+    """Every 8 hours, but an hour after an ask that failed or that a reset has made out of date.
+    In between, the last reading is re-sent with its original observed_at."""
+    asked = cache["at"]
+    if asked > now:
+        return True  # the Mac's clock was wrong then
+    reset_passed = any(w["resets_at"] and asked < w["resets_at"] <= now for w in cache["windows"])
+    soon = reset_passed or cache["health"]["status"] != "ok"
+    return now - asked >= (ASK_AGAIN_SOON_S if soon else ASK_INTERVAL_S)
+
+
 def collect_claude(config, state, cwd, now):
-    """At most hourly; in between, the last reading is re-sent with its original observed_at."""
     cache = state.get("claude_cache")
-    if isinstance(cache, dict) and now - cache.get("at", 0) < CLAUDE_MIN_INTERVAL_S:
+    if cache and not is_due(cache, now):
         return cache["windows"], [cache["health"]]
     windows, status = run_claude(config, cwd)
+    if not windows and cache:
+        windows = cache["windows"]  # a phone may not have seen them yet
     state["claude_cache"] = {"at": now, "windows": windows, "health": status}
     return windows, [status]
+
+
+def has_usage_command(agy):
+    result = subprocess.run([agy, "--version"], stdin=subprocess.DEVNULL, capture_output=True,
+                            timeout=ANTIGRAVITY_TIMEOUT_S)
+    version = re.search(rb"(\d+)\.(\d+)\.(\d+)", result.stdout)
+    return bool(version) and tuple(map(int, version.groups())) >= ANTIGRAVITY_USAGE_SINCE
 
 
 def run_antigravity(config, cwd):
@@ -622,8 +655,9 @@ def run_antigravity(config, cwd):
     if agy is None:
         return failed("unavailable", "The Antigravity CLI is not installed on this Mac.")
     try:
+        args = ANTIGRAVITY_ARGS if has_usage_command(agy) else ANTIGRAVITY_OLD_ARGS
         # An empty PATH keeps a signed-out CLI from finding `open` and raising a browser tab.
-        result = subprocess.run([agy] + ANTIGRAVITY_ARGS, stdin=subprocess.DEVNULL,
+        result = subprocess.run([agy] + args, stdin=subprocess.DEVNULL,
                                 capture_output=True, timeout=ANTIGRAVITY_TIMEOUT_S, cwd=cwd,
                                 env=dict(os.environ, PATH="/var/empty"))
     except subprocess.TimeoutExpired:
@@ -634,6 +668,8 @@ def run_antigravity(config, cwd):
     everything = (text + result.stderr.decode("utf-8", "replace")).lower()
     if "authentication required" in everything or "authentication failed" in everything:
         return failed("unavailable", ANTIGRAVITY_SIGNED_OUT, True)
+    if LAST_KNOWN.search(text):
+        return failed("error", "Antigravity had only an old usage report.")
     try:
         report = json.loads(text)
     except ValueError:
@@ -645,16 +681,18 @@ def run_antigravity(config, cwd):
 
 
 def collect_antigravity(config, state, cwd, now):
-    """At most hourly. Once signed out it is not asked again until setup is re-run, so a
-    background job never keeps starting Google sign-ins."""
+    """Once signed out it is not asked again until setup is re-run, so a background job never
+    keeps starting Google sign-ins."""
     if state.get("antigravity_signed_out"):
         return [], [health("antigravity", "unavailable", ANTIGRAVITY_SIGNED_OUT)]
     cache = state.get("antigravity_cache")
-    if isinstance(cache, dict) and now - cache.get("at", 0) < ANTIGRAVITY_MIN_INTERVAL_S:
+    if cache and not is_due(cache, now):
         return cache["windows"], [cache["health"]]
     windows, status, signed_out = run_antigravity(config, cwd)
     if signed_out:
         state["antigravity_signed_out"] = True
+    elif not windows and cache:
+        windows = cache["windows"]  # a phone may not have seen them yet
     state["antigravity_cache"] = {"at": now, "windows": windows, "health": status}
     return windows, [status]
 
@@ -801,18 +839,57 @@ def deliver_folder(folder, files):
         return delivery("skipped", f"The folder {folder} is not available.")
     try:
         for name, local in files:
-            tmp = os.path.join(folder, name + ".tmp")
-            shutil.copyfile(local, tmp)
-            os.replace(tmp, os.path.join(folder, name))
+            with open(local, "rb") as f:
+                data = f.read()
+            # In place: to a cloud app a rename can be a new file, and the phone would keep reading
+            # the old one. A half-written file fails its signature check, so it does no harm.
+            fd = os.open(os.path.join(folder, name), os.O_WRONLY | os.O_CREAT, 0o644)
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+                f.truncate()
+                os.fsync(f.fileno())
     except OSError as e:
         return delivery("failed", f"Could not write into {folder}: {e.strerror}.", folder)
     return delivery("delivered", f"Delivered to {folder}.", folder)
 
 
 def deliver(config, files):
-    if config.get("carrier") == "folder":
-        return deliver_folder(config.get("folder"), files)
-    return deliver_adb(config, files)
+    """To the phone over adb, to a folder, or both; "delivered" means everywhere."""
+    results = []
+    if config.get("carrier") != "folder":
+        results.append(deliver_adb(config, files))
+    if config.get("carrier") == "folder" or config.get("folder"):
+        results.append(deliver_folder(config.get("folder"), files))
+    if len(results) == 1:
+        return results[0]
+    statuses = {r["status"] for r in results}
+    if len(statuses) == 1:
+        status = results[0]["status"]
+    else:
+        status = "partly delivered" if "delivered" in statuses else "failed"
+    return delivery(status, " ".join(r["detail"] for r in results))
+
+
+def google_drive_root():
+    roots = [r for r in glob.glob(os.path.join(CLOUD_STORAGE, "GoogleDrive-*", "*"))
+             if os.path.basename(r) != "Shared drives" and os.path.isdir(r) and os.access(r, os.W_OK)]
+    # "My Drive" has another name when Google Drive runs in another language.
+    roots = [r for r in roots if os.path.basename(r) == "My Drive"] or roots
+    if len(roots) != 1:
+        raise BridgeError("Could not tell which Google Drive folder to use. Open Google Drive on "
+                          "this Mac and sign in, or name a folder with: --folder PATH.")
+    return roots[0]
+
+
+def chosen_folder(args):
+    if args.icloud:
+        if not os.path.isdir(ICLOUD_DRIVE):
+            raise BridgeError("iCloud Drive is off on this Mac. Turn it on in System Settings, "
+                              "under your name > iCloud.")
+        return os.path.join(ICLOUD_DRIVE, "Demeter")
+    if args.google_drive:
+        return os.path.join(google_drive_root(), "Demeter")
+    return os.path.abspath(os.path.expanduser(args.folder)) if args.folder else None
 
 
 # ---------------------------------------------------------------- LaunchAgent
@@ -923,30 +1000,44 @@ def deliver_pairing(paths, config):
     return pairing, result
 
 
-def print_pairing(pairing, result):
+def print_pairing(pairing, result, config):
     print()
-    print(f"    Fingerprint  {fingerprint(pairing['key_id'])}")
+    print(f"    Code  {fingerprint(pairing['key_id'])}")
     print()
     if result["status"] == "delivered":
         print(f"Pairing file: {result['detail']}")
     else:
         print(f"Pairing file not delivered yet ({result['detail']}) It is retried on every run.")
-    print("Next, on the phone: Demeter > Settings > Mac helper. Choose the "
-          "DemeterBridge folder and check it shows exactly this fingerprint.")
+    print("Next, on the phone: Demeter > Settings > Automatic updates.")
+    if config.get("folder"):
+        print(f"On iPhone, choose the folder {os.path.basename(config['folder'])}. "
+              f"On Android, choose the file {SNAPSHOT_FILE} in it.")
+    if config.get("carrier") != "folder":
+        print("With a USB cable, choose the DemeterBridge folder on the phone.")
+    print("Then check that the phone shows exactly the code above.")
 
 
 def cmd_setup(args, paths):
-    if args.carrier == "folder" and not args.folder:
-        raise BridgeError("--carrier folder needs --folder PATH.")
+    previous = read_json(paths.config, {}) or {}
+    folder = chosen_folder(args)
+    if not (folder or args.carrier or args.device or args.enable_claude or args.enable_antigravity):
+        # Plain `setup` is "try again": it must not undo the choices made before.
+        folder, args.carrier, args.device = map(previous.get, ("folder", "carrier", "device"))
+        args.enable_claude = previous.get("enable_claude", False)
+        args.enable_antigravity = previous.get("enable_antigravity", False)
+    carrier = args.carrier or ("folder" if folder else "adb")
+    if carrier == "folder" and not folder:
+        raise BridgeError("--carrier folder needs --icloud, --google-drive or --folder PATH.")
     os.makedirs(paths.state_dir, mode=0o700, exist_ok=True)
     os.makedirs(paths.log_dir, exist_ok=True)
-    previous = read_json(paths.config, {}) or {}
-    folder = os.path.abspath(os.path.expanduser(args.folder)) if args.folder else None
     if folder:
-        os.makedirs(folder, exist_ok=True)
+        try:
+            os.makedirs(folder, exist_ok=True)
+        except OSError as e:
+            raise BridgeError(f"Could not make the folder {folder}: {e.strerror}.")
     config = {
         "name": args.name or previous.get("name") or computer_name(),
-        "carrier": args.carrier,
+        "carrier": carrier,
         "device": args.device,
         "folder": folder,
         "enable_claude": args.enable_claude,
@@ -955,7 +1046,7 @@ def cmd_setup(args, paths):
         "claude_path": find_tool("claude") if args.enable_claude else None,
         "enable_antigravity": args.enable_antigravity,
         "antigravity_path": find_tool("agy") if args.enable_antigravity else None,
-        "adb_path": find_tool("adb", preferred=[SDK_ADB]) if args.carrier == "adb" else None,
+        "adb_path": find_tool("adb", preferred=[SDK_ADB]) if carrier == "adb" else None,
     }
     with state_lock(paths):
         state = load_state(paths)
@@ -972,7 +1063,7 @@ def cmd_setup(args, paths):
             state.pop(stale, None)  # setup is how a new sign-in or parser takes effect
         write_json(paths.config, config)
         write_json(paths.state, state)
-    log(paths, f"setup: carrier {config['carrier']}, claude {'on' if config['enable_claude'] else 'off'}, "
+    log(paths, f"setup: carrier {carrier}, claude {'on' if config['enable_claude'] else 'off'}, "
                f"antigravity {'on' if config['enable_antigravity'] else 'off'}")
     pairing, result = deliver_pairing(paths, config)
     # Last: the agent runs at load, and that run must not race setup's own state writes.
@@ -980,7 +1071,7 @@ def cmd_setup(args, paths):
         install_launchagent(paths)
         log(paths, f"LaunchAgent {LABEL} loaded")
     print(f'Demeter Bridge is set up as "{config["name"]}".')
-    print_pairing(pairing, result)
+    print_pairing(pairing, result, config)
     if args.no_launchagent:
         print("No LaunchAgent installed: run 'demeter_bridge.py run' yourself to send a snapshot.")
     else:
@@ -1003,13 +1094,13 @@ def cmd_run(args, paths, sessions_dir=None):
         payload = build_payload(state["bridge_id"], state["seq"], int(time.time()), windows,
                                 collectors)
         spki = public_key_der(paths.key)
-        envelope = build_envelope(paths.key, key_id_of(spki), encode_payload(payload))
+        pairing = build_pairing(state["bridge_id"], config["name"], spki, state["created_at"])
+        envelope = build_envelope(paths.key, key_id_of(spki), encode_payload(payload), pairing)
         os.makedirs(paths.outbox, exist_ok=True)
         files = []
         if not state.get("pairing_delivered"):
             pairing_path = os.path.join(paths.outbox, PAIRING_FILE)
-            write_json(pairing_path, build_pairing(state["bridge_id"], config["name"], spki,
-                                                   state["created_at"]))
+            write_json(pairing_path, pairing)
             files.append((PAIRING_FILE, pairing_path))
         snapshot_path = os.path.join(paths.outbox, SNAPSHOT_FILE)
         write_json(snapshot_path, envelope)
@@ -1034,7 +1125,7 @@ def cmd_pair(args, paths):
     config, _ = require_setup(paths)
     pairing, result = deliver_pairing(paths, config)
     print(f'Demeter Bridge "{config["name"]}"')
-    print_pairing(pairing, result)
+    print_pairing(pairing, result, config)
     return 0
 
 
@@ -1074,15 +1165,14 @@ def describe_window(w, now=None):
 def cmd_status(args, paths):
     config, state = require_setup(paths)
     key_id = key_id_of(public_key_der(paths.key))
-    carrier = config.get("carrier", "adb")
-    if carrier == "folder":
-        target = config.get("folder")
-    else:
-        target = f"phone {config['device']}" if config.get("device") else "the one connected phone"
+    targets = [config["folder"]] if config.get("folder") else []
+    if config.get("carrier") != "folder":
+        targets.append(f"phone {config['device']}" if config.get("device")
+                       else "the one connected phone")
     print(f"Demeter Bridge \"{config['name']}\"")
-    print(f"  Fingerprint    {fingerprint(key_id)}")
+    print(f"  Code           {fingerprint(key_id)}")
     print(f"  Bridge id      {state['bridge_id']}")
-    print(f"  Carrier        {carrier} -> {target}")
+    print(f"  Sends to       {' and '.join(targets)}")
     print(f"  LaunchAgent    {launchagent_state(paths)}")
     last_run = state.get("last_run") or {}
     print(f"  Last run       {_when(last_run.get('at'))}"
@@ -1139,12 +1229,17 @@ def build_parser():
     setup = sub.add_parser("setup", parents=[common], help="create the key, configure, schedule")
     setup.add_argument("--name", help="name shown on the phone (default: this Mac's name)")
     setup.add_argument("--device", help="adb serial of the phone (default: the one connected)")
-    setup.add_argument("--carrier", choices=["adb", "folder"], default="adb")
-    setup.add_argument("--folder", help="destination folder for --carrier folder")
+    where = setup.add_mutually_exclusive_group()
+    where.add_argument("--icloud", action="store_true", help="write to Demeter in iCloud Drive")
+    where.add_argument("--google-drive", action="store_true", help="write to Demeter in Google Drive")
+    where.add_argument("--folder", help="write to this folder")
+    setup.add_argument("--carrier", choices=["adb", "folder"],
+                       help="adb: send over USB, as well as to any folder given above "
+                            "(default: folder if one is given, else adb)")
     setup.add_argument("--enable-claude", action="store_true",
-                       help="also read Claude Code's usage report (at most hourly)")
+                       help="also read Claude Code's usage report (a few times a day)")
     setup.add_argument("--enable-antigravity", action="store_true",
-                       help="also read Gemini limits from the Antigravity CLI (at most hourly)")
+                       help="also read Gemini limits from the Antigravity CLI (a few times a day)")
     setup.add_argument("--no-launchagent", action="store_true",
                        help="do not schedule runs; run it yourself")
     setup.add_argument("--rekey", action="store_true",

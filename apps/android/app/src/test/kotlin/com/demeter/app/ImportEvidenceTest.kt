@@ -1,6 +1,7 @@
 package com.demeter.app
 
 import com.demeter.app.data.ImportEvidence
+import com.demeter.app.data.UsageScreenParser.ParsedWindow
 import com.demeter.app.data.WindowEvidenceEntity
 import com.demeter.domain.model.CapacityState
 import com.demeter.domain.model.ConfirmationState
@@ -150,5 +151,32 @@ class ImportEvidenceTest {
         assertFalse(ImportEvidence.isRepeat(stored, at, CapacityState.Known(75), reset))
         assertFalse(ImportEvidence.isRepeat(stored, at.plusSeconds(60), CapacityState.Known(76), reset))
         assertFalse(ImportEvidence.isRepeat(stored, at, CapacityState.Known(76), null))
+    }
+
+    @Test
+    fun `a screenshot updates the limit the person typed in without a name`() {
+        val typed = window(80, Instant.ofEpochSecond(2_000), null).copy(id = "typed", label = "Weekly limit", source = SourceType.MANUAL)
+        fun row(label: String, kind: WindowKind = WindowKind.WEEKLY) = ParsedWindow(label, kind, 20, 80, null, null, exhausted = false)
+        fun matched(label: String, vararg others: ParsedWindow, existing: List<UsageWindow> = listOf(typed)) =
+            row(label).let { ImportEvidence.match(it, listOf(it, *others), existing)?.id }
+
+        assertEquals("typed", matched("Weekly usage limit", row("5 hour usage limit", WindowKind.SESSION)))
+        assertEquals("typed", matched("All models", row("Fable only")))
+        val shortTyped = typed.copy(id = "short", label = "5-hour limit", kind = WindowKind.SESSION)
+        for (label in listOf("Current session", "5 hour usage limit", "Current usage")) {
+            val short = row(label, WindowKind.SESSION)
+            assertEquals(label, "short", ImportEvidence.match(short, listOf(short), listOf(typed, shortTyped))?.id)
+        }
+
+        // One model's or a side product's limit is another limit, even alone on a cropped page.
+        for (label in listOf("Fable only", "Antigravity weekly", "Code review", "GPT-5 weekly usage limit")) assertNull(label, matched(label))
+        // The page leaves a choice, or the limit has a name of its own already.
+        assertNull(matched("All models", row("Weekly usage limit")))
+        assertNull(matched("Weekly usage limit", existing = listOf(typed, typed.copy(id = "b", label = "Fable only"))))
+        assertNull(matched("Weekly usage limit", existing = listOf(typed.copy(label = "Work"))))
+        assertNull(matched("Weekly usage limit", existing = listOf(typed.copy(source = SourceType.SCREENSHOT))))
+        // The same label always comes first.
+        val named = typed.copy(id = "named", label = "all models", source = SourceType.SCREENSHOT)
+        assertEquals("named", matched("All models", existing = listOf(typed, named)))
     }
 }

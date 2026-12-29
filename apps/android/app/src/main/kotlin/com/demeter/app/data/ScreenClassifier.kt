@@ -79,15 +79,19 @@ object ScreenClassifier {
         """\bresets?\b|\b(?:usage|weekly|daily|monthly|session|\d+[\s-]*hours?)\s+(?:usage\s+)?limits?\b""",
         RegexOption.IGNORE_CASE,
     )
-    // Words only Demeter's own pages, widget and reminders show. Every one of them that has a
+    // Words only Demeter's own pages, widget and reminders show, on a phone of either kind. Every one of them that has a
     // number has at least one of these: read back in, an old number would pass for a new one.
     private val DEMETER_OWN = Regex(
         """\bdemeter\b|^use (?:.+ )?next$|\b(?:add|update) my numbers\b|\babout \d+% a day until then\b|\bneeds a new number\b|""" +
-            // "Screenshot 25 min ago", "From your Mac just now", "checked 9:14 AM", "checked Nov 24"
-            """\b(?:screenshot|typed in|pasted|from your mac|checked) (?:just now|yesterday|[a-z]{3} \d|\d)|""" +
-            """^is this right\b|\bit doesn.?t say\b|^remind me anyway$|^what it would say now$|\bupdated from your\b|""" +
-            // A reminder cut short: "ChatGPT: 55% left · resets in 23h", "You had 72%"
-            """: \d{1,3}% left[^\w(]+resets\b|\byou had(?: \d|$)""",
+            // "Screenshot 25 min ago", "From your Mac just now": an age, as a Mac names its files "Screenshot 2026-12-28 at…"
+            """\b(?:screenshot|typed in|pasted|from your mac) (?:just now|yesterday|\d+ ?(?:min|h|days?)\b)|\bno new numbers from your mac\b|""" +
+            // "checked 25 min ago", "checked 9:14 AM", "checked Nov 24"
+            """\bchecked (?:just now|yesterday|[a-z]{3} \d|\d)|""" +
+            """^is this right\b|\bit doesn.?t say\b|^remind me anyway$|^what it would say now$|\bupdated from (?:your|text you)\b|\bupdate (?:partly )?undone\b|""" +
+            """\bnothing (?:else )?to suggest\b|\beverything is used up\b|\bevery tool with a number\b|""" +
+            """^add a reset time$|^next reset: perplexity|^next reset: [^,]*[a-z][^,]*, .*(?:\bin \d|\btoday|\btomorrow)|\bdate unknown\b|""" +
+            // A reminder cut short: "ChatGPT: 55% left · resets in 23h", "… · expires today", "You had 72%"
+            """: \d{1,3}% left[^\w(]+(?:resets|expires)\b|\byou had(?: \d|$)""",
         RegexOption.IGNORE_CASE,
     )
 

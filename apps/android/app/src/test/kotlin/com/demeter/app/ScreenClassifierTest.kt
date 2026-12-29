@@ -105,8 +105,20 @@ class ScreenClassifierTest {
         }
         // The providers' own wording, Codex's terminal included, is not mistaken for Demeter's.
         val codexTerminal = listOf(line("Codex", 200, 200), line("5h limit: 62% left (resets 15:50)", 400, 300))
-        listOf(Screens.claude, Screens.gemini, Screens.geminiUk, Screens.chatgpt, Screens.perplexity, Screens.muse, Screens.codex, codexTerminal)
+        listOf(
+            Screens.claude, Screens.gemini, Screens.geminiUk, Screens.chatgpt, Screens.chatgptWithWeeklyReset, Screens.chatgptCombined,
+            Screens.perplexity, Screens.museUnbranded, Screens.muse, Screens.codex, Screens.resellerUsage, codexTerminal,
+        )
             .forEach { assertTrue(ScreenClassifier.classify(it).signals.toString(), ScreenClassifier.classify(it).isUsageScreen) }
+    }
+
+    @Test
+    fun aMacScreenshotsFileNameIsNotDemetersAge() {
+        assertClearly(Provider.ANTHROPIC, Screens.claude + line("Screenshot 2026-12-28 at 9.14.22 AM", 900, 1200))
+        for (age in listOf("Screenshot 25 min ago", "From your Mac 3h 5m ago", "Pasted yesterday", "Typed in 6 days ago", "Screenshot just now",
+            "No new numbers from your Mac since Monday.")) {
+            assertFalse(age, ScreenClassifier.classify(Screens.claude + line(age, 900, 1200)).isUsageScreen)
+        }
     }
 
     @Test

@@ -125,6 +125,10 @@ object BridgeProtocol {
         return Result.success(PairingProposal(bridgeId, name, publicKeyB64, keyId, createdAt))
     }
 
+    /** The pairing a snapshot file carries beside its signed part. As untrusted as a pairing file of its own. */
+    fun pairingIn(envelopeJson: String): PairingProposal? =
+        parseObject(envelopeJson)?.optJSONObject("pairing")?.let { parsePairing(it.toString()).getOrNull() }
+
     /** Applies the protocol's acceptance rules in order; a rejection changes nothing. */
     fun open(envelopeJson: String, pinned: List<PinnedBridge>, now: Instant): OpenResult {
         val envelope = parseObject(envelopeJson)
@@ -240,6 +244,8 @@ object BridgeProtocol {
         JSONObject(json)
     } catch (e: Exception) {
         null
+    } catch (e: StackOverflowError) {
+        null // brackets nested thousands deep: Android's parser has no limit of its own
     }
 
     private fun items(value: Any?): List<Any?> {

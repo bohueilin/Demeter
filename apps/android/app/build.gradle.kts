@@ -20,8 +20,8 @@ android {
         applicationId = "com.demeter.app"
         minSdk = 29
         targetSdk = 36
-        versionCode = 31
-        versionName = "2.3.0"
+        versionCode = 33
+        versionName = "2.4.0"
     }
 
     signingConfigs {

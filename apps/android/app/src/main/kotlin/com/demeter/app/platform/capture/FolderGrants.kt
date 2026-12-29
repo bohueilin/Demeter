@@ -3,15 +3,16 @@ package com.demeter.app.platform.capture
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.CancellationSignal
 import android.os.Environment
 import android.provider.DocumentsContract
 import java.io.File
 
 /**
- * Folder access through the Storage Access Framework. The user picks a folder once in the
- * system picker; Demeter keeps a read-only persisted grant to exactly that folder. This
+ * Folder and file access through the Storage Access Framework. The user picks one once in the
+ * system picker; Demeter keeps a read-only persisted grant to exactly that. This
  * needs no system permission at all — not storage, not media, and not INTERNET, even when
- * the folder is backed by a cloud provider (the provider's own app does any network I/O).
+ * it is backed by a cloud provider (the provider's own app does any network I/O).
  */
 object FolderGrants {
 
@@ -49,8 +50,9 @@ object FolderGrants {
         }
     }
 
-    /** "Pictures/Screenshots" for a primary-storage tree; the raw id otherwise. */
+    /** "Pictures/Screenshots" for a primary-storage tree; the raw id otherwise. A single file's address says nothing to a person. */
     fun displayPath(treeUri: Uri): String {
+        if (!DocumentsContract.isTreeUri(treeUri)) return "the file you chose"
         val id = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return treeUri.toString()
         return id.substringAfter(':', id).ifBlank { "Internal storage" }
     }
@@ -84,8 +86,8 @@ object FolderGrants {
     }.getOrNull()
 
     /** Reads a small text file (bridge files are a few KB); refuses anything over [maxBytes]. */
-    fun readText(context: Context, uri: Uri, maxBytes: Int = 64 * 1024): String? = runCatching {
-        context.contentResolver.openInputStream(uri)?.use { stream ->
+    fun readText(context: Context, uri: Uri, signal: CancellationSignal, maxBytes: Int = 64 * 1024): String? = runCatching {
+        context.contentResolver.openAssetFileDescriptor(uri, "r", signal)?.createInputStream()?.use { stream ->
             val bytes = stream.readNBytesCompat(maxBytes + 1)
             if (bytes.size > maxBytes) null else bytes.toString(Charsets.UTF_8)
         }

@@ -1,6 +1,6 @@
 # Publishing Demeter on Google Play
 
-Updated 2026-12-24 for v2.3.0. Plan on about four weeks, most of it Google's 14-day test.
+Updated 2026-12-28 for v2.4.0. Plan on about four weeks, most of it Google's 14-day test.
 Google's rules change: when this guide and Play Console disagree, follow Play Console.
 
 ## 1. Open a developer account
@@ -52,6 +52,9 @@ Result: `app/build/outputs/bundle/release/app-release.aab`. Raise `versionCode` 
 | Ads | No |
 | Content rating | Utility; "No" to the sensitive-content questions |
 | Target audience | 18 and over |
+| Financial features | None |
+| Health | No health features |
+| Advertising ID, if asked | No |
 | Data safety | No data collected, no data shared; details in `DATA_SAFETY_MAPPING.md` |
 
 ## 7. Store listing

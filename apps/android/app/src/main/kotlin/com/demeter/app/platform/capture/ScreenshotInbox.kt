@@ -188,7 +188,8 @@ object ScreenshotInbox {
         val matching = repo.accounts().first().filter { it.provider == provider }
         val account = matching.firstOrNull { it.id == accountId } ?: matching.singleOrNull()
         val isNew = addMissing && matching.isEmpty()
-        val reviewReason = analysis.needsReviewBecause ?: doubt ?: when {
+        // Both are said: a page that is hard to read may also have no known date.
+        val reviewReason = listOfNotNull(analysis.needsReviewBecause, doubt).joinToString(" ").ifEmpty { null } ?: when {
             provider == null -> "Couldn't tell which tool this is from."
             account != null || isNew -> null
             matching.isEmpty() -> "${provider.displayLabel} isn't on your list yet. Add it with these numbers?"
@@ -210,8 +211,8 @@ object ScreenshotInbox {
         }
 
         val windows = ScreenImporter.forReview(analysis.windows)
-        // Nothing a person could save and no tool to name: like any other picture.
-        if (windows.isEmpty() && provider == null) return Handled.NotUsage
+        // Nothing a person could check or save: no limit, or every limit has reset since.
+        if (windows.isEmpty() || ScreenImporter.allReset(windows, Instant.now())) return Handled.NotUsage
         val json = ImportCodec.encode(windows)
         val readAt = analysis.observedAt.epochSecond
         // Named after its content, so the same picture read twice waits in Review once.
@@ -230,7 +231,16 @@ object ScreenshotInbox {
         return Handled.NeedsReview(pendingId)
     }
 
-    internal const val CHANGED_LATER = "This picture was changed after it was taken, so its numbers may be old."
+    internal const val UNKNOWN_DATE =
+        "Couldn't tell when this picture was taken. Save it only if it was new when you added it, as Demeter counts its age from then."
+
+    /** Why a picture's date needs a person, or null when it is fine. */
+    internal fun doubtAbout(capture: ScreenImporter.Capture?): String? = when {
+        capture == null ->
+            UNKNOWN_DATE
+        capture.changedLater -> "This picture was changed after it was taken, so its numbers may be old."
+        else -> null
+    }
 
     // ---- one pass ----
 
@@ -271,7 +281,10 @@ object ScreenshotInbox {
         var imported = 0
         var queued = 0
         for ((child, seen) in batch) {
-            val capture = ScreenImporter.captureOf(child.name, child.lastModifiedMs, seen?.lastModifiedEpochMs, zone)
+            val now = Instant.now()
+            val capture = ScreenImporter.believed(
+                ScreenImporter.captureOf(child.name, child.lastModifiedMs, seen?.lastModifiedEpochMs, zone), now,
+            )
             fun ledger(outcome: String, importId: String? = null) = InboxLedgerEntity(
                 source = SOURCE,
                 documentId = ledgerKey(child.documentId),
@@ -290,7 +303,7 @@ object ScreenshotInbox {
             // One odd screenshot must never stop a pass: with no ledger row, the same failure
             // would repeat on every pass after it.
             val analysis = try {
-                ScreenImporter.analyze(lines, capture.at, zone)
+                ScreenImporter.analyze(lines, capture?.at ?: now, zone)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -302,11 +315,8 @@ object ScreenshotInbox {
                 continue
             }
 
-            val doubt = when {
-                capture.changedLater -> CHANGED_LATER
-                !settings.autoApply -> "You asked to check each screenshot before it is saved."
-                else -> null
-            }
+            val doubt = doubtAbout(capture)
+                ?: "You asked to check each screenshot before it is saved.".takeIf { !settings.autoApply }
             // The numbers and their ledger row land together: a pass stopped in between would
             // otherwise save the same screenshot again on the next one.
             val handled = db.withTransaction {

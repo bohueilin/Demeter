@@ -1,6 +1,6 @@
 # Google Play listing for Demeter
 
-For v2.3.0. Paste each block into Play Console as it is. The pictures are in [`store/`](store/).
+For v2.4.0. Paste each block into Play Console as it is. The pictures are in [`store/`](store/).
 
 ## Title (26 of 30 characters)
 
@@ -27,7 +27,7 @@ HOW IT WORKS
 3. Use the one in red. It has the most left for how soon it resets.
 
 YOU SUPPLY THE NUMBERS
-Demeter is not connected to any AI tool and cannot look up your usage. Every number comes from a screenshot you take or from what you type in. (If you use command-line AI tools, an optional helper on your Mac can send their numbers too.) Each number shows when it was checked, and it stays the same until you update it. If Demeter isn't sure what a picture shows, it asks you. It never fills in a guess.
+Demeter does not sign in to any AI tool. Every number comes from a screenshot you take, from what you type in, or from your own Mac: an optional free helper there can send your ChatGPT Codex, Claude Code and Google Antigravity limits a few times a day, while the Mac is awake. Each number shows when it was checked. If Demeter isn't sure what a picture shows, it asks you. It never fills in a guess.
 
 WHAT YOU GET
 - One list: what's left, and when it resets

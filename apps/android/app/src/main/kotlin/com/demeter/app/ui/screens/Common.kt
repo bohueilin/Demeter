@@ -25,8 +25,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -51,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -66,6 +70,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.demeter.app.R
+import com.demeter.app.data.ImportEvidence
 import com.demeter.app.platform.NotificationHelper
 import com.demeter.app.platform.TimeFormat
 import com.demeter.app.ui.DemeterViewModel
@@ -103,6 +108,18 @@ fun rememberCanPost(): Boolean {
     return canPost
 }
 
+/** One of several choices. The check says which is chosen: in the dark, the fill alone hardly shows. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun Choice(selected: Boolean, label: String, onClick: () -> Unit, icon: (@Composable () -> Unit)? = null) = FilterChip(
+    selected, onClick, label = { Text(label) },
+    leadingIcon = if (selected) { { Icon(Icons.Filled.Check, null, Modifier.size(FilterChipDefaults.IconSize)) } } else icon,
+)
+
+/** Text so large that a row has no room for two columns. */
+@Composable
+internal fun isLargeText() = LocalDensity.current.fontScale >= 1.3f
+
 // ---- Which limit speaks for a tool ----
 
 /**
@@ -116,10 +133,16 @@ fun headlineWindow(windows: List<UsageWindow>): UsageWindow? =
             .thenBy { if (isSideQuota(it)) 1 else 0 }
             // Within a kind, the aggregate ("All models") outranks a model-specific limit.
             .thenBy { if (it.label.contains("all", ignoreCase = true)) 0 else 1 }
+            .thenBy { if (ImportEvidence.MAIN_NAME.matches(it.label)) 0 else 1 }
+            // Then the newest number: a limit typed in long ago never hides the page's own.
+            .thenByDescending { it.observedAt }
             .thenBy { it.label },
     )
 
 internal fun isSideQuota(window: UsageWindow) = window.label.startsWith("Antigravity")
+
+/** ChatGPT's "Full reset · Nov 6": an extra reset the person can use until it expires. */
+internal fun isFullReset(window: UsageWindow) = window.label.startsWith("Full reset")
 
 fun headlineRank(kind: WindowKind): Int = when (kind) {
     WindowKind.WEEKLY -> 0
@@ -222,8 +245,7 @@ fun resetLine(window: UsageWindow, now: Instant, zone: ZoneId = ZoneId.systemDef
         // Rolled forward from the last reset seen: the new cycle's number is still to come.
         window.projection != null -> NEEDS_NUMBER
         isUsedUp(window) -> "Used up. Back $at"
-        // ChatGPT's "Full reset" is one the person can still use, until it expires.
-        window.label.startsWith("Full reset") -> "Expires $at"
+        isFullReset(window) -> "Expires $at"
         else -> "Resets $at"
     }
 }

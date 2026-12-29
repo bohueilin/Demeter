@@ -89,7 +89,11 @@ fun AddAccountScreen(viewModel: DemeterViewModel, onBack: () -> Unit, onAdded: (
     naming?.let { tool ->
         NameDialog("Another ${tool.displayLabel} account", "Add", onDismiss = { naming = null }) { name ->
             naming = null
-            viewModel.addAccount(tool, name) { onAdded(it) }
+            adding = true
+            // The tools already ticked are added with it.
+            viewModel.addAccount(tool, name) { id ->
+                viewModel.addTools(chosen.toList()) { added -> onAdded(id.takeIf { added.isEmpty() }) }
+            }
         }
     }
 }

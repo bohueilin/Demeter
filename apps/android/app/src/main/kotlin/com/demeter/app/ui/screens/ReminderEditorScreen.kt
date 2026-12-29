@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.Card
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -41,6 +40,7 @@ import com.demeter.domain.reminder.AT_RESET_LEAD_MINUTES
 import com.demeter.domain.reminder.DeliveryDecision
 import com.demeter.domain.reminder.EvidencePolicy
 import com.demeter.domain.reminder.LEAD_TIME_CHOICES_MINUTES
+import com.demeter.domain.reminder.ReminderDefaults
 import com.demeter.domain.reminder.ReminderPolicy
 import com.demeter.domain.reminder.ReminderRule
 import java.time.Instant
@@ -55,20 +55,7 @@ fun ReminderEditorScreen(viewModel: DemeterViewModel, accountId: String, windowI
     val now by nowTicker()
     var limit by remember { mutableStateOf<WindowState?>(null) }
     var rule by remember {
-        mutableStateOf(
-            ReminderRule(
-                id = UUID.randomUUID().toString(),
-                accountId = accountId,
-                windowId = windowId,
-                leadMinutes = emptyList(),
-                evidencePolicy = EvidencePolicy.LAST_KNOWN,
-                remindWhenUnknown = false,
-                minRemainingPercent = 10,
-                quietStartMinuteOfDay = null,
-                quietEndMinuteOfDay = null,
-                enabled = true,
-            ),
-        )
+        mutableStateOf(ReminderDefaults.newRule(UUID.randomUUID().toString(), accountId, windowId, emptyList()))
     }
     var blocked by remember { mutableStateOf(false) }
 
@@ -117,13 +104,13 @@ fun ReminderEditorScreen(viewModel: DemeterViewModel, accountId: String, windowI
             val length = limit?.window?.effectiveDuration?.toMinutes() ?: Long.MAX_VALUE
             LEAD_TIME_CHOICES_MINUTES.filter { it < length || it in rule.leadMinutes }.forEach { lead ->
                 val on = lead in rule.leadMinutes
-                FilterChip(
-                    selected = on,
+                Choice(
+                    on,
+                    leadChipLabel(lead),
                     onClick = {
                         val leads = if (on) rule.leadMinutes - lead else rule.leadMinutes + lead
                         rule = rule.copy(leadMinutes = leads.sortedDescending())
                     },
-                    label = { Text(leadChipLabel(lead)) },
                 )
             }
         }
@@ -138,10 +125,10 @@ fun ReminderEditorScreen(viewModel: DemeterViewModel, accountId: String, windowI
         SectionTitle("Only if at least this much is left")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(0, 1, 10, 25, 50).forEach { percent ->
-                FilterChip(
-                    selected = rule.minRemainingPercent == percent,
+                Choice(
+                    rule.minRemainingPercent == percent,
+                    if (percent == 0) "Any amount" else "$percent%",
                     onClick = { rule = rule.copy(minRemainingPercent = percent) },
-                    label = { Text(if (percent == 0) "Any amount" else "$percent%") },
                 )
             }
         }

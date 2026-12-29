@@ -1,0 +1,45 @@
+# Builds the iPhone app, runs its tests in a simulator and keeps the pictures they take.
+name: iPhone app
+on:
+  push:
+    paths: ["apps/ios/**", ".github/workflows/ios.yml"]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+    defaults:
+      run:
+        working-directory: apps/ios
+    steps:
+      - uses: actions/checkout@v4
+      - name: Choose the newest large iPhone simulator
+        run: |
+          xcodebuild -version
+          xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          phones = [(runtime, d["name"], d["udid"]) for runtime, ds in json.load(sys.stdin)["devices"].items()
+                    for d in ds if ".iOS-" in runtime and d["name"].endswith("Pro Max")]
+          print(*phones, sep="\n", file=sys.stderr)
+          print("SIMULATOR=" + max(phones)[2])' >> "$GITHUB_ENV"
+      - name: Test in the simulator
+        run: |
+          xcodebuild test -project Demeter.xcodeproj -scheme Demeter \
+            -destination "id=$SIMULATOR" -resultBundlePath "$RUNNER_TEMP/tests.xcresult"
+      - name: Build for a real iPhone, unsigned
+        run: |
+          xcodebuild build -project Demeter.xcodeproj -scheme Demeter -configuration Release \
+            -destination "generic/platform=iOS" CODE_SIGNING_ALLOWED=NO
+      - name: Collect the pictures
+        if: always()
+        run: xcrun xcresulttool export attachments --path "$RUNNER_TEMP/tests.xcresult" --output-path "$RUNNER_TEMP/pictures"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pictures-and-results
+          path: |
+            ${{ runner.temp }}/pictures
+            ${{ runner.temp }}/tests.xcresult

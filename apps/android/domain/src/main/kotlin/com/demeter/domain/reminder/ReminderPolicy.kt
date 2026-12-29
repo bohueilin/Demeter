@@ -23,7 +23,7 @@ object ReminderPolicy {
     private val QUIET_FLOOR_BEFORE_RESET: Duration = Duration.ofMinutes(15)
 
     /** When a reminder comes for a reset known only by its date: midnight would wake people. */
-    private val DATE_ONLY_MORNING: Duration = Duration.ofHours(9)
+    private val DATE_ONLY_MORNING: LocalTime = LocalTime.of(9, 0)
 
     /** An at-reset notice later than this after the reset is noise, not news. */
     private val AT_RESET_NOTICE_LIMIT: Duration = Duration.ofHours(12)
@@ -73,8 +73,13 @@ object ReminderPolicy {
         val resetAt = cycle.resetAt ?: return emptyList()
         val certainBy = resetCertainBy(resetAt, cycle.resetTimeShown, zone)
         return leads.mapNotNull { lead ->
-            val morning = if (!cycle.resetTimeShown && lead % MINUTES_A_DAY == 0) DATE_ONLY_MORNING else Duration.ZERO
-            val nominal = (if (lead == AT_RESET_LEAD_MINUTES) certainBy else resetAt.minus(Duration.ofMinutes(lead.toLong()))).plus(morning)
+            val target = if (lead == AT_RESET_LEAD_MINUTES) certainBy else resetAt
+            val nominal = if (!cycle.resetTimeShown && lead % MINUTES_A_DAY == 0) {
+                // Counted in calendar days, so it is nine o'clock even when the clocks change in between.
+                target.atZone(zone).toLocalDate().minusDays((lead / MINUTES_A_DAY).toLong()).atTime(DATE_ONLY_MORNING).atZone(zone).toInstant()
+            } else {
+                target.minus(Duration.ofMinutes(lead.toLong()))
+            }
             // A passed at-reset time survives only if quiet hours moved it after now (checked below).
             if (lead != AT_RESET_LEAD_MINUTES && !nominal.isAfter(now)) return@mapNotNull null
             val (effective, shifted) = applyQuietHours(nominal, resetAt, lead, rule, zone)

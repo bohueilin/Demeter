@@ -2,6 +2,8 @@ package com.demeter.app
 
 import com.demeter.app.bridge.BridgeWindow
 import com.demeter.app.bridge.CollectorHealth
+import com.demeter.app.bridge.PairingProposal
+import com.demeter.app.data.BridgePairingEntity
 import com.demeter.app.platform.capture.BridgeInbox
 import com.demeter.domain.model.Provider
 import org.junit.Assert.assertEquals
@@ -11,6 +13,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Duration
 import java.time.Instant
+import java.time.ZoneOffset
 
 /** Which snapshot windows are left out, and what the pairing's collector line says. */
 class BridgeSnapshotRulesTest {
@@ -55,6 +58,14 @@ class BridgeSnapshotRulesTest {
     // ---- "Don't track this" ----
 
     @Test
+    fun aMacClockRunningAheadIsTakenOffTheTimeANumberWasRead() {
+        fun at(minutes: Long) = now.plus(Duration.ofMinutes(minutes))
+        assertEquals(at(-75), BridgeInbox.readAt(at(45), issuedAt = at(120), now))
+        assertEquals(at(-10), BridgeInbox.readAt(at(-10), issuedAt = at(-5), now))
+        assertEquals(now, BridgeInbox.readAt(at(30), issuedAt = at(20), now))
+    }
+
+    @Test
     fun anIgnoredWindowIsLeftOutAndOnlyThatOne() {
         val fable = window(now, now.plus(Duration.ofDays(3)), limitId = "fable")
         val allModels = window(now, now.plus(Duration.ofDays(3)), limitId = "weekly")
@@ -95,5 +106,34 @@ class BridgeSnapshotRulesTest {
         )
         assertEquals("Codex OK · Claude OK", BridgeInbox.collectorStatus(listOf(CollectorHealth("codex", "ok", null), CollectorHealth("claude", "ok", null))))
         assertNull(BridgeInbox.collectorStatus(emptyList()))
+    }
+
+    // ---- a Mac that has gone quiet ----
+
+    private fun mac(issuedAt: Instant?, pairedAt: Instant = now.minus(Duration.ofDays(30)), keyId: String = "k1") =
+        BridgePairingEntity(keyId, "Mac mini", "", keyId, pairedAt.epochSecond, 1, issuedAt?.epochSecond, null, null)
+
+    @Test
+    fun aMacIsCalledQuietOnlyAfterADayWithoutANewFile() {
+        fun line(vararg macs: BridgePairingEntity) = BridgeInbox.quietLine(macs.toList(), now, ZoneOffset.UTC)
+        fun ago(hours: Long) = now.minus(Duration.ofHours(hours))
+        assertNull(line())
+        assertNull(line(mac(ago(24))))
+        assertEquals("No new numbers from your Mac since yesterday.", line(mac(ago(25))))
+        // 2026-12-01 is a Tuesday.
+        assertEquals("No new numbers from your Mac since Saturday.", line(mac(ago(72))))
+        assertEquals("No new numbers from your Mac since Nov 24.", line(mac(ago(7 * 24))))
+        // An old Mac left paired says nothing while the new one still sends.
+        assertNull(line(mac(ago(500)), mac(ago(1), keyId = "k2")))
+        // Paired, but no file since: counted from the pairing.
+        assertNull(line(mac(null, pairedAt = ago(2))))
+        assertEquals("No new numbers from your Mac since yesterday.", line(mac(null, pairedAt = ago(30))))
+    }
+
+    @Test
+    fun aKeyAlreadyPairedIsNotOfferedAgain() {
+        fun proposal(keyId: String) = PairingProposal("another-id", "Mac mini", "", keyId, now)
+        assertFalse(BridgeInbox.isNew(proposal("k1"), listOf(mac(now))))
+        assertTrue(BridgeInbox.isNew(proposal("k2"), listOf(mac(now))))
     }
 }

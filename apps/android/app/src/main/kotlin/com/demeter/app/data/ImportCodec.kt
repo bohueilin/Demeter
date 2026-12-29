@@ -48,6 +48,16 @@ object ImportCodec {
         }
     }.getOrDefault(emptyList())
 
+    /**
+     * The pictures in Review with only what still counts: limits that have reset since are left
+     * out, and so is a picture with nothing else on it.
+     */
+    fun stillWaiting(pending: List<PendingImportEntity>, now: Instant): List<PendingImportEntity> = pending.mapNotNull { picture ->
+        val windows = decode(picture.windowsJson)
+        if (ScreenImporter.allReset(windows, now)) return@mapNotNull null
+        picture.copy(windowsJson = encode(windows.filterNot { ScreenImporter.hasReset(it, now) }))
+    }
+
     private fun JSONObject.intOrNull(key: String): Int? = if (isNull(key) || !has(key)) null else optInt(key)
 
     private fun JSONObject.longOrNull(key: String): Long? = if (isNull(key) || !has(key)) null else optLong(key)

@@ -21,7 +21,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.NotificationsOff
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -77,15 +76,15 @@ internal fun QuickReminderSheet(
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 quickLeads(limit).forEach { lead ->
                     val selected = rule != null && rule.enabled && lead in rule.leadMinutes
-                    FilterChip(
-                        selected = selected,
+                    Choice(
+                        selected,
+                        leadChipLabel(lead),
                         onClick = {
                             viewModel.toggleQuickLead(limit.accountId, limit.id, lead)
                             if (!selected && !canPost && Build.VERSION.SDK_INT >= 33) {
                                 permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                             }
                         },
-                        label = { Text(leadChipLabel(lead)) },
                     )
                 }
             }

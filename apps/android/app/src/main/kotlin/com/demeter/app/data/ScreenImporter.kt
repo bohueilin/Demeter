@@ -42,6 +42,7 @@ object ScreenImporter {
     // Saving a screenshot, or cropping it straight from the preview, takes moments; a file saved
     // over later than this was edited after the fact.
     private val EDIT_SLACK: Duration = Duration.ofMinutes(5)
+    private val CLOCK_SLACK: Duration = Duration.ofMinutes(5)
     // "5 hour usage limit", "5-hour limit", "5h limit": the window's own length in its label.
     private val LABEL_HOURS = Regex("""\b(\d{1,2})[\s-]*(?:hours?|hrs?|h)\b""", RegexOption.IGNORE_CASE)
     // A reset shown to the minute may sit a minute past the span; an hour covers any rounding.
@@ -63,6 +64,13 @@ object ScreenImporter {
         val at = namedTime(name, zone) ?: Instant.ofEpochMilli(minOf(lastModifiedMs, firstSeenModifiedMs ?: lastModifiedMs))
         return Capture(at, changedLater = Duration.between(at, modified).abs() > EDIT_SLACK)
     }
+
+    /**
+     * Null when [capture] lies in the future: that date is wrong, so the real one is unknown.
+     * Clocks may differ a little, but no number is ever dated later than [now].
+     */
+    fun believed(capture: Capture?, now: Instant): Capture? =
+        capture?.takeIf { !it.at.isAfter(now.plus(CLOCK_SLACK)) }?.let { it.copy(at = minOf(it.at, now)) }
 
     /** The time a picture's file name says it was taken, if it says. Pixel cameras ("PXL_") name photos in UTC. */
     fun namedTime(name: String, zone: ZoneId): Instant? = NAME_TIME.find(name)?.destructured?.let { (y, mo, d, h, mi, s) ->
@@ -90,6 +98,20 @@ object ScreenImporter {
     private fun isResetPhrase(text: String): Boolean {
         val t = text.trim()
         return RESET_PHRASE.containsMatchIn(t) && t.split(Regex("""\s+""")).size <= MAX_RESET_PHRASE_WORDS
+    }
+
+    /**
+     * Every limit with a reset has reset since the picture was taken, so it says nothing about
+     * now. One with no reset doesn't make it current when its line only says it wasn't used yet.
+     */
+    fun allReset(windows: List<UsageScreenParser.ParsedWindow>, now: Instant): Boolean =
+        windows.any { it.resetAt != null } && windows.all { if (it.resetAt == null) it.usedPercent == 0 && it.resetText != null else hasReset(it, now) }
+
+    /** Whether the reset has surely happened. */
+    fun hasReset(window: UsageScreenParser.ParsedWindow, now: Instant): Boolean {
+        // A date without a time may mean any moment of that day.
+        val certain = window.resetAt?.plus(if (window.resetTimeShown) Duration.ZERO else Duration.ofDays(1))
+        return certain != null && !certain.isAfter(now)
     }
 
     /**

@@ -1,7 +1,7 @@
 package com.demeter.app
 
+import com.demeter.app.data.ScreenImporter
 import com.demeter.app.data.UsageScreenParser.ParsedWindow
-import com.demeter.app.platform.capture.PickedScreenshots
 import com.demeter.app.platform.capture.PickedScreenshots.Outcome
 import com.demeter.app.platform.capture.PickedScreenshots.Saved
 import com.demeter.domain.model.WindowKind
@@ -49,6 +49,16 @@ class PickedScreenshotsTest {
     }
 
     @Test
+    fun `a picture that could not be opened is not called a wrong page`() {
+        assertEquals("1 picture couldn't be read. Try again.", Outcome(unreadable = 1).message())
+        assertEquals("Claude updated. 2 pictures couldn't be read. Try again.", Outcome(listOf(saved("Claude")), unreadable = 2).message())
+        assertEquals(
+            "This doesn't look like a usage page. It should show a percentage and a reset date. 1 picture couldn't be read. Try again.",
+            Outcome(notUsage = 1, unreadable = 1).message(),
+        )
+    }
+
+    @Test
     fun `a picture is too old once every reset it shows has passed`() {
         val now = Instant.parse("2026-12-24T17:00:00Z")
         fun limit(used: Int, resetAt: String?) = ParsedWindow(
@@ -56,13 +66,16 @@ class PickedScreenshotsTest {
             resetAt = resetAt?.let(Instant::parse), resetText = null, exhausted = false,
         )
         val passed = limit(24, "2026-12-03T18:59:00Z")
-        assertTrue(PickedScreenshots.allReset(listOf(passed), now))
+        assertTrue(ScreenImporter.allReset(listOf(passed), now))
         // "You haven't used Fable yet" has no reset, and says nothing about now either.
-        assertTrue(PickedScreenshots.allReset(listOf(passed, limit(0, null)), now))
+        val unused = limit(0, null).copy(resetText = "You haven't used Fable yet")
+        assertTrue(ScreenImporter.allReset(listOf(passed, unused), now))
+        // 0% used without that line may still be true.
+        assertFalse(ScreenImporter.allReset(listOf(passed, limit(0, null)), now))
 
-        assertFalse(PickedScreenshots.allReset(listOf(passed, limit(24, "2026-12-26T18:59:00Z")), now))
+        assertFalse(ScreenImporter.allReset(listOf(passed, limit(24, "2026-12-26T18:59:00Z")), now))
         // A figure whose reset isn't shown may still hold, so a person is asked instead.
-        assertFalse(PickedScreenshots.allReset(listOf(passed, limit(40, null)), now))
-        assertFalse(PickedScreenshots.allReset(listOf(limit(0, null)), now))
+        assertFalse(ScreenImporter.allReset(listOf(passed, limit(40, null)), now))
+        assertFalse(ScreenImporter.allReset(listOf(limit(0, null)), now))
     }
 }

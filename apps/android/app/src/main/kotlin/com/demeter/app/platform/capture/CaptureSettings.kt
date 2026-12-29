@@ -21,8 +21,8 @@ class CaptureSettings(context: Context) {
         get() = prefs.getLong(KEY_SCREENSHOT_SINCE, 0L)
         set(value) = prefs.edit().putLong(KEY_SCREENSHOT_SINCE, value).apply()
 
-    /** The folder a Mac bridge delivers into, or null when no bridge is set up. */
-    var bridgeTree: Uri?
+    /** Where the Mac's numbers arrive: its one file (in a cloud folder), or the folder it fills over a cable. Null when off. */
+    var bridgeUri: Uri?
         get() = prefs.getString(KEY_BRIDGE_TREE, null)?.let(Uri::parse)
         set(value) = prefs.edit().putString(KEY_BRIDGE_TREE, value?.toString()).apply()
 
@@ -69,7 +69,7 @@ class CaptureSettings(context: Context) {
         get() = prefs.getLong(KEY_LAST_PASS, 0L)
         set(value) = prefs.edit().putLong(KEY_LAST_PASS, value).apply()
 
-    val anyInboxEnabled: Boolean get() = screenshotTree != null || bridgeTree != null
+    val anyInboxEnabled: Boolean get() = screenshotTree != null || bridgeUri != null
 
     /**
      * Wipes every capture setting (used by "Delete all data"), and the inbox ledger's key with

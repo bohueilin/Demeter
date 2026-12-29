@@ -13,7 +13,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -82,6 +81,7 @@ fun WindowEditorScreen(
     var pasteNote by remember { mutableStateOf("") }
     var pasted by remember { mutableStateOf(emptyList<UsageScreenParser.ParsedWindow>()) }
     var removing by remember { mutableStateOf(false) }
+    var filled by rememberSaveable { mutableStateOf(false) } // once: what the person changed since stays
 
     fun resetWords(at: Instant, timeShown: Boolean) =
         if (timeShown) TimeFormat.resetLabel(at) else TimeFormat.parsedResetLabel(at, false).substringBefore(" ·")
@@ -90,9 +90,11 @@ fun WindowEditorScreen(
     LaunchedEffect(windowId) {
         val limit = windowId?.let { viewModel.repo.windowStateFor(it) }?.at(Instant.now()) ?: return@LaunchedEffect
         known = limit
+        if (filled) return@LaunchedEffect
+        filled = true
         kind = limit.kind
-        if (name.isEmpty()) name = limit.label
-        if (resetText.isEmpty() && !limit.resetHasPassed(Instant.now(), ZoneId.systemDefault())) {
+        name = limit.label
+        if (!limit.resetHasPassed(Instant.now(), ZoneId.systemDefault())) {
             limit.resetAt?.let { resetText = resetWords(it, limit.resetTimeShown) }
         }
     }
@@ -108,7 +110,7 @@ fun WindowEditorScreen(
         Amount.USED_UP -> 0
         Amount.NOT_SHOWN, null -> null
     }
-    val usualName = usualName(kind)
+    val usualName = kind.usualName
     val taken = windowId == null && states.any { it.window.accountId == accountId && it.window.label.equals(usualName, ignoreCase = true) }
     val needsName = windowId == null && (kind == WindowKind.CUSTOM || taken)
     val ready = (left != null || amount == Amount.NOT_SHOWN) && (noReset || reset != null) && !(needsName && name.isBlank())
@@ -249,7 +251,14 @@ fun WindowEditorScreen(
             onDismissRequest = { pasted = emptyList() },
             title = { Text("Is this right?") },
             text = { Text(pasted.joinToString("\n\n") { "${it.label}\n${it.inWords(now)}" }, Modifier.verticalScroll(rememberScrollState())) },
-            confirmButton = { TextButton(onClick = { viewModel.savePasted(accountId, pasted, onSaved) }) { Text("Save") } },
+            confirmButton = {
+                TextButton(onClick = {
+                    // Closed first: a second tap would save them twice.
+                    val limits = pasted
+                    pasted = emptyList()
+                    viewModel.savePasted(accountId, limits, onSaved)
+                }) { Text("Save") }
+            },
             dismissButton = { TextButton(onClick = { pasted = emptyList() }) { Text("Don't save") } },
         )
     }
@@ -273,10 +282,5 @@ fun WindowEditorScreen(
 @Composable
 private fun <T> Chips(options: List<T>, label: (T) -> String, selected: (T) -> Boolean, onPick: (T) -> Unit) =
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        options.forEach { FilterChip(selected(it), onClick = { onPick(it) }, label = { Text(label(it)) }) }
+        options.forEach { Choice(selected(it), label(it), onClick = { onPick(it) }) }
     }
-
-private fun usualName(kind: WindowKind): String = when (kind) {
-    WindowKind.CREDITS -> "Credits"
-    else -> "${kind.displayLabel} limit"
-}

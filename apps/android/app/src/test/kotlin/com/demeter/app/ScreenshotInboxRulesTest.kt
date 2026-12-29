@@ -128,6 +128,16 @@ class ScreenshotInboxRulesTest {
         assertEquals(tenAm, ScreenImporter.captureOf("Screenshot_20261340-256199.png", saved, null, local).at)
     }
 
+    @Test
+    fun `a date still to come is not believed`() {
+        val now = tenAm
+        fun taken(at: Instant) = ScreenImporter.believed(ScreenImporter.Capture(at, changedLater = false), now)
+        assertNull(taken(now.plusSeconds(8 * 3600)))
+        // A clock a little ahead never makes a number newer than now.
+        assertEquals(now, taken(now.plusSeconds(120))?.at)
+        assertEquals(now.minusSeconds(60), taken(now.minusSeconds(60))?.at)
+    }
+
     // --- No screenshot can crash a pass ---
 
     @Test

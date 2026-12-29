@@ -4,12 +4,10 @@ import android.net.Uri
 import androidx.room.withTransaction
 import com.demeter.app.DemeterApp
 import com.demeter.app.data.ScreenImporter
-import com.demeter.app.data.UsageScreenParser
 import com.demeter.app.platform.OcrReader
 import com.demeter.app.platform.widget.UsageWidget
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 
@@ -29,11 +27,14 @@ object PickedScreenshots {
         /** Usage pages so old that every limit on them has reset since. */
         val tooOld: Int = 0,
         val notUsage: Int = 0,
+        /** Pictures that couldn't be opened or read. Trying again may help. */
+        val unreadable: Int = 0,
     ) {
         /** What to tell the person; null when all there is to say is on the Review page. */
         fun message(): String? {
             val names = saved.map { it.name }.distinct()
             val unused = tooOld + notUsage
+            var rest = if (unused > 0) "$unused other picture${if (unused == 1) "" else "s"} couldn't be used." else null
             val main = when {
                 names.isNotEmpty() -> {
                     val list = if (names.size == 1) names.single() else names.dropLast(1).joinToString(", ") + " and " + names.last()
@@ -41,11 +42,18 @@ object PickedScreenshots {
                 }
                 needReview > 0 -> null
                 alreadyKnown > 0 -> "Demeter already had these numbers."
-                tooOld > 0 -> return "This picture is too old. Its limits have reset since, so take a new one."
-                else -> return "This doesn't look like a usage page. It should show a percentage and a reset date."
+                tooOld > 0 -> {
+                    rest = null
+                    "This picture is too old. Its limits have reset since, so take a new one."
+                }
+                notUsage > 0 -> {
+                    rest = null
+                    "This doesn't look like a usage page. It should show a percentage and a reset date."
+                }
+                else -> null
             }
-            val rest = if (unused > 0) "$unused other picture${if (unused == 1) "" else "s"} couldn't be used." else null
-            return listOfNotNull(main, rest).joinToString(" ").ifEmpty { null }
+            val retry = if (unreadable > 0) "$unreadable picture${if (unreadable == 1) "" else "s"} couldn't be read. Try again." else null
+            return listOfNotNull(main, rest, retry).joinToString(" ").ifEmpty { null }
         }
     }
 
@@ -55,22 +63,18 @@ object PickedScreenshots {
             val zone = ZoneId.systemDefault()
             var outcome = Outcome()
             for (uri in uris) {
-                val capture = captureOf(app, uri, zone)
-                val analysis = runCatching {
-                    ScreenImporter.analyze(OcrReader.readLines(app, uri), capture?.at ?: Instant.now(), zone)
-                }.getOrNull()
+                val now = Instant.now()
+                val capture = ScreenImporter.believed(captureOf(app, uri, zone), now)
+                val read = runCatching { ScreenImporter.analyze(OcrReader.readLines(app, uri), capture?.at ?: now, zone) }
+                val analysis = read.getOrNull()
                 outcome = when {
+                    read.isFailure -> outcome.copy(unreadable = outcome.unreadable + 1)
                     analysis == null -> outcome.copy(notUsage = outcome.notUsage + 1)
-                    allReset(analysis.windows, Instant.now()) -> outcome.copy(tooOld = outcome.tooOld + 1)
+                    ScreenImporter.allReset(analysis.windows, now) -> outcome.copy(tooOld = outcome.tooOld + 1)
                     else -> {
-                        val doubt = when {
-                            capture == null -> "Couldn't tell when this picture was taken. Save it only if it is new."
-                            capture.changedLater -> ScreenshotInbox.CHANGED_LATER
-                            else -> null
-                        }
                         // Together, so a tool added for a picture never ends up without its numbers.
                         val handled = app.container.db.withTransaction {
-                            ScreenshotInbox.handle(app, analysis, doubt, accountId, addMissing = true)
+                            ScreenshotInbox.handle(app, analysis, ScreenshotInbox.doubtAbout(capture), accountId, addMissing = true)
                         }
                         when (handled) {
                             is ScreenshotInbox.Handled.Saved -> outcome.copy(
@@ -91,17 +95,6 @@ object PickedScreenshots {
             outcome
         }
     }
-
-    /**
-     * Every limit with a reset has reset since the picture was taken, so it says nothing about
-     * now. One with no reset doesn't make it current when it shows only that it wasn't used yet.
-     */
-    internal fun allReset(windows: List<UsageScreenParser.ParsedWindow>, now: Instant): Boolean =
-        windows.any { it.resetAt != null } && windows.all { w ->
-            // A date without a time may mean any moment of that day.
-            val certain = if (w.resetTimeShown) w.resetAt else w.resetAt?.plus(Duration.ofDays(1))
-            if (certain == null) w.usedPercent == 0 else !certain.isAfter(now)
-        }
 
     /**
      * When the picture was taken, or null when nothing says. Galleries, file apps and the photo

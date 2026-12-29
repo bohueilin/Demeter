@@ -14,6 +14,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.demeter.app.MainActivity
 import com.demeter.app.R
+import com.demeter.app.ui.screens.isFullReset
 import com.demeter.app.ui.screens.percentLeft
 import com.demeter.domain.model.CadenceKind
 import com.demeter.domain.model.MonitoredAccount
@@ -219,19 +220,22 @@ object NotificationHelper {
         now: Instant = Instant.now(),
         zone: ZoneId = ZoneId.systemDefault(),
     ): Pair<String, String> {
-        val resets = "resets ${TimeFormat.untilReset(resetAt, window.resetTimeShown, now, zone)}"
+        val expires = isFullReset(window)
+        val resets = "${if (expires) "expires" else "resets"} ${TimeFormat.untilReset(resetAt, window.resetTimeShown, now, zone)}"
         val left = deliver.remainingPercent
         val ago = TimeFormat.agoPhrase(deliver.asOf, now, zone)
-        val leftSinceReset = percentLeft(window).takeIf { window.resetAt?.isAfter(resetAt) == true }
+        // Only while the period it was read in still runs: quiet hours can hold this notice past that too.
+        val leftSinceReset = percentLeft(window)
+            .takeIf { window.resetAt?.isAfter(resetAt) == true && !window.resetHasPassed(now, zone) }
         return when (deliver.intent) {
             // The amount comes first: a collapsed notification cuts a long title off.
-            ReminderIntent.ALLOWANCE -> "$name: $left% left · $resets" to "${window.label}, checked $ago. Use it before it resets."
+            ReminderIntent.ALLOWANCE -> "$name: $left% left · $resets" to "${window.label}, checked $ago. Use it before it ${if (expires) "expires" else "resets"}."
             ReminderIntent.CHECK_USAGE -> "$name (${window.label}) $resets" to when {
                 // The number on record is from before an earlier reset, so it says nothing now.
                 window.resetAt != resetAt || left == null -> "Take a screenshot of its usage page to see what is left."
                 else -> "You had $left% left $ago. Take a new screenshot to see what is left now."
             }
-            ReminderIntent.RESET_HAPPENED -> "$name (${window.label}) has reset" to when {
+            ReminderIntent.RESET_HAPPENED -> "$name (${window.label}) has ${if (expires) "expired" else "reset"}" to when {
                 leftSinceReset != null -> "$leftSinceReset% left, checked $ago."
                 cadence.kind == CadenceKind.STARTS_ON_USE -> "A new period starts when you next use it."
                 else -> "Take a screenshot of its usage page to see what you have now."

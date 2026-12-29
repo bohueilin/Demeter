@@ -16,7 +16,7 @@ object PasteParser {
         val kind: WindowKind?,
     )
 
-    private val PERCENT = Regex("""\b(\d{1,3})\s?%\s*(?:(remaining|left)|(used|consumed))?""", RegexOption.IGNORE_CASE)
+    private val PERCENT = Regex(UsageScreenParser.PERCENT_NUMBER + """\s?%\s*(?:(remaining|left)|(used|consumed))?""", RegexOption.IGNORE_CASE)
     private val FIVE_HOUR = Regex("""\b5[\s-]?hour""", RegexOption.IGNORE_CASE)
 
     fun parse(text: String, now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()): Result {
@@ -29,7 +29,7 @@ object PasteParser {
             line.indexOf("reset", ignoreCase = true).takeIf { it >= 0 }?.let { UsageScreenParser.typedReset(line.substring(it), now, zone) }
         }
         return Result(
-            percent = percent?.groupValues?.get(1)?.toInt()?.coerceAtMost(100),
+            percent = percent?.let { UsageScreenParser.wholePercent(it.groupValues[1]) },
             isLeft = percent?.takeIf { it.groupValues[2].isNotEmpty() || it.groupValues[3].isNotEmpty() }?.let { it.groupValues[2].isNotEmpty() },
             reset = reset,
             kind = when {

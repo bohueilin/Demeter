@@ -1,6 +1,7 @@
 package com.demeter.app
 
 import com.demeter.app.data.ImportCodec
+import com.demeter.app.data.PendingImportEntity
 import com.demeter.app.data.UsageScreenParser.ParsedWindow
 import com.demeter.domain.model.WindowKind
 import org.junit.Assert.assertEquals
@@ -37,6 +38,22 @@ class ImportCodecTest {
     @Test
     fun `a review entry round-trips every parsed field`() {
         assertEquals(listOf(session, weekly), ImportCodec.decode(ImportCodec.encode(listOf(session, weekly))))
+    }
+
+    @Test
+    fun `a waiting picture keeps only limits still ahead, and goes once all have reset`() {
+        fun waiting(windows: List<ParsedWindow>, now: Instant) = ImportCodec.stillWaiting(
+            listOf(PendingImportEntity("p", 0, "SCREENSHOT", "ANTHROPIC", 0, ImportCodec.encode(windows), "")), now,
+        ).map { ImportCodec.decode(it.windowsJson) }
+        val sessionReset = session.resetAt!!
+        val later = weekly.copy(resetAt = sessionReset.plusSeconds(86_400))
+        assertEquals(listOf(listOf(session, later)), waiting(listOf(session, later), sessionReset.minusSeconds(1)))
+        assertEquals(listOf(listOf(later)), waiting(listOf(session, later), sessionReset))
+        // Only its day is known, so it may still be ahead until that day is over.
+        assertEquals(listOf(listOf(later)), waiting(listOf(session, later), later.resetAt!!.plusSeconds(3600)))
+        assertTrue(waiting(listOf(session, later), later.resetAt!!.plusSeconds(86_400)).isEmpty())
+        // A picture nothing was read from waits until the person discards it.
+        assertEquals(listOf(emptyList<ParsedWindow>()), waiting(emptyList(), later.resetAt!!))
     }
 
     @Test

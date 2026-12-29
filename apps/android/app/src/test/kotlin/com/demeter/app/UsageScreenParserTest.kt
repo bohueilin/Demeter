@@ -286,6 +286,22 @@ internal object Screens {
         line("Reminder sent on time, 1 day before the reset.", 480, 600),
     )
 
+    private val demeterHistoryPasted = listOf(
+        line("Updated from text you pasted: Weekly limit 72% left.", 500, 400),
+        line("3 min ago", 200, 450),
+    )
+
+    private val demeterHistoryUndone = listOf(
+        line("Update undone: Weekly limit 72% left.", 500, 400),
+        line("3 min ago", 200, 450),
+    )
+
+    // Today without a red card, and an iPhone's picture waiting for a look, each cropped to a number.
+    private val demeterCalmCards = listOf(
+        "Nothing to suggest", "Everything is used up", "Every tool with a number is used up. Add Gemini's",
+        "Add a reset time", "Next reset: Perplexity", "Date unknown, added 3 min ago",
+    ).map { listOf(line(it, 300, 300), line("Weekly limit", 200, 400), line("60% left", 800, 400), line("Resets Thu, in 2 days", 250, 450)) }
+
     private val demeterUpdated = listOf(
         line("Claude updated", 300, 900),
         line("Checked just now: Weekly limit 72% left", 500, 950),
@@ -319,12 +335,35 @@ internal object Screens {
         line("checked Nov 24 · 42% left", 700, 350),
     )
 
+    // Today cropped to its top card, with Perplexity's row under it.
+    private val demeterNothing = listOf(
+        line("Nothing to suggest", 300, 300),
+        line("Claude is back first: Thu, in 3 days.", 400, 360),
+        line("Perplexity", 340, 500),
+        line("95% left", 940, 500),
+        line("Resets Jan 6, in 9 days", 370, 545),
+    )
+
+    private val demeterTryAnother = listOf(
+        line("Try Gemini", 300, 300),
+        line("There is nothing else to suggest. Add Gemini's", 400, 360),
+        line("number to see what's left.", 400, 400),
+    ) + demeterNothing.drop(2)
+
+    private val demeterFullReset = listOf(
+        line("ChatGPT: 40% left · expires in 23h 59m", 500, 900),
+        line("Full reset · Jan 6, che…", 520, 950),
+        line("Weekly usage limit", 520, 1000),
+    )
+
     /** Everything of Demeter's that shows usage numbers, whole or cropped. */
     val demeterOwn = listOf(
         demeterToday, demeterToday.subList(1, 7), demeterTool, demeterReview, demeterTypeIn,
-        demeterReminder, demeterOldReminder, demeterReminderPage, demeterReminderCut, demeterHistory, demeterUpdated,
+        demeterReminder, demeterOldReminder, demeterReminderPage, demeterReminderCut, demeterHistory,
+        demeterHistoryPasted, demeterHistoryUndone, demeterUpdated,
         demeterWidget, demeterWidgetTitleCut, demeterWidgetCompact,
-    )
+        demeterNothing, demeterTryAnother, demeterFullReset,
+    ) + demeterCalmCards
 
     // Codex's usage page (chatgpt.com/codex/settings/usage): a 5-hour window above the weekly one.
     val codex = listOf(
@@ -403,6 +442,12 @@ class UsageScreenParserTest {
         assertEquals(0, w.usedPercent)
         assertEquals(100, w.remainingPercent)     // 0% used → fully available
         assertNull(w.resetAt)                     // "You haven't used ... yet" has no time
+    }
+
+    @Test
+    fun aCurlyApostropheReadsTheSame() {
+        val curly = Screens.claude.map { it.copy(text = it.text.replace('\'', '\u2019')) }
+        assertEquals("You haven\u2019t used Fable yet", UsageScreenParser.parse(curly, now, zone)[2].resetText)
     }
 
     @Test
@@ -560,6 +605,30 @@ class UsageScreenParserTest {
         )
         // A bare number could be either, so it is left out.
         assertEquals(emptyList<Any>(), read("Weekly limit\n62%\nResets at 7:50 PM"))
+        // Its reset is left out with it, not given to the limit above.
+        assertEquals(
+            listOf(Triple("Current session", 100, null), Triple("All models", 76, null)),
+            read("Current session\n0% used\nAll models\n24% used\nFable only\n62%\nResets Thu 4:59 PM"),
+        )
+        assertEquals(
+            listOf(Triple("5 hour usage limit", 100, null), Triple("Code review", 90, null)),
+            read("5 hour usage limit\n100% remaining\nCode review\n90% remaining\nWeekly usage limit 88% remaining\nResets Jul 21, 2026 9:00 AM"),
+        )
+    }
+
+    @Test
+    fun aPercentageWithADecimalIsRoundedNotCutToItsLastDigits() {
+        fun left(amount: String) = listOf(
+            UsageScreenParser.parse(listOf(line("Weekly limit", 190, 320), line(amount, 800, 320)), now, zone),
+            UsageScreenParser.parseText("Weekly limit\n$amount", now, zone),
+        ).map { it.single().remainingPercent }.distinct().single()
+        assertEquals(1, left("99.5% used"))
+        assertEquals(1, left("0.4% left"))
+        assertEquals(0, left("100% used"))
+        assertEquals(1, left("99.4% used"))
+        assertEquals(13, left("12.5% left"))
+        assertEquals(88, left("12,3 % used"))
+        assertEquals(76, left("24% used"))
     }
 
     @Test
@@ -752,6 +821,9 @@ class UsageScreenParserTest {
         assertEquals(shown("2026-12-24T19:05:00Z"), typed("3 hr 5 min"))
         assertEquals(shown("2026-12-24T19:05:00Z"), typed("Resets in 3 hr 5 min"))
         assertEquals(shown("2026-12-29T10:59:00Z"), typed("Tue 10:59 AM"))
+        // The minutes of a 24-hour time are not the day.
+        assertEquals(shown("2026-12-31T19:30:00Z"), typed("19:30 Dec 31"))
+        assertEquals(shown("2026-12-31T19:30:00Z"), typed("31 Dec 19:30"))
         // Only a day was given, so no time of day is made up.
         assertEquals(Instant.parse("2026-12-31T00:00:00Z") to false, typed("Dec 31"))
         assertNull(typed(""))

@@ -21,19 +21,22 @@ object ReminderDefaults {
     /** A rule for a new window, or null when that kind of window gets no automatic reminder. */
     fun ruleFor(id: String, accountId: String, windowId: String, kind: WindowKind): ReminderRule? {
         val leads = leadsFor(kind).takeIf { it.isNotEmpty() } ?: return null
-        return ReminderRule(
-            id = id,
-            accountId = accountId,
-            windowId = windowId,
-            leadMinutes = leads,
-            evidencePolicy = EvidencePolicy.LAST_KNOWN,
-            // The reset is the point of these reminders, so they still come when the screen
-            // showed no percentage (Perplexity) — they ask the user to check rather than guess.
-            remindWhenUnknown = true,
-            minRemainingPercent = 10,
-            quietStartMinuteOfDay = null,
-            quietEndMinuteOfDay = null,
-            enabled = true,
-        )
+        return newRule(id, accountId, windowId, leads)
     }
+
+    /** How every new rule starts, whether Demeter sets it or the person does. */
+    fun newRule(id: String, accountId: String, windowId: String, leads: List<Int>) = ReminderRule(
+        id = id,
+        accountId = accountId,
+        windowId = windowId,
+        leadMinutes = leads,
+        evidencePolicy = EvidencePolicy.LAST_KNOWN,
+        // The reset is the point of a reminder, so it still comes when the screen showed no
+        // percentage ("Full reset", Perplexity) — it asks the user to check rather than guess.
+        remindWhenUnknown = true,
+        minRemainingPercent = 10,
+        quietStartMinuteOfDay = null,
+        quietEndMinuteOfDay = null,
+        enabled = true,
+    )
 }

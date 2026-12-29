@@ -13,6 +13,7 @@ object TimeFormat {
     private val DATE_ONLY = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.ENGLISH)
     private val TIME = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)
     private val WEEKDAY = DateTimeFormatter.ofPattern("EEE", Locale.ENGLISH)
+    private val WEEKDAY_FULL = DateTimeFormatter.ofPattern("EEEE", Locale.ENGLISH)
     private val MONTH_DAY = DateTimeFormatter.ofPattern("MMM d", Locale.ENGLISH)
 
     /** Absolute reset, e.g. "Jul 21, 2026 3:50 PM" (or date-only when there's no meaningful time). */
@@ -66,6 +67,13 @@ object TimeFormat {
         if (d < ONE_DAY) return span(d) + " ago"
         val days = ChronoUnit.DAYS.between(past.atZone(zone).toLocalDate(), now.atZone(zone).toLocalDate())
         return if (days <= 1) "yesterday" else "$days days ago"
+    }
+
+    /** The day of something over 24 hours ago: "yesterday", "Monday", "Dec 3". */
+    fun pastDay(past: Instant, now: Instant, zone: ZoneId = ZoneId.systemDefault()): String {
+        val day = past.atZone(zone).toLocalDate()
+        val days = ChronoUnit.DAYS.between(day, now.atZone(zone).toLocalDate())
+        return if (days <= 1) "yesterday" else day.format(if (days < 7) WEEKDAY_FULL else MONTH_DAY)
     }
 
     /** "45 min", "9h 20m", "1 day 3h", "5 days". */

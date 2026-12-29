@@ -1,6 +1,7 @@
 package com.demeter.app.platform.capture
 
 import com.demeter.app.DemeterApp
+import com.demeter.app.platform.NotificationHelper
 import com.demeter.app.platform.widget.UsageWidget
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -59,6 +60,9 @@ object CapturePass {
     suspend fun run(app: DemeterApp, reason: String): Summary = withContext(Dispatchers.IO) {
         exclusive {
             val settings = CaptureSettings(app)
+            guarded(app, "the pictures waiting for a look") {
+                if (app.container.repository.dropResetPending() == 0) NotificationHelper.cancelNeedsReview(app)
+            }
             val screenshots = guarded(app, "screenshots") { ScreenshotInbox.scan(app, settings) } ?: ScreenshotInbox.Result()
             val bridge = guarded(app, "your Mac") { BridgeInbox.scan(app, settings) } ?: BridgeInbox.Result()
             val summary = Summary(screenshots, bridge)

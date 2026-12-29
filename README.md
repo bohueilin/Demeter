@@ -17,7 +17,7 @@
   <img alt="language" src="https://img.shields.io/badge/Kotlin-2.0-7F52FF?logo=kotlin&logoColor=white">
   <img alt="ui" src="https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4">
   <img alt="network" src="https://img.shields.io/badge/network-none-brightgreen">
-  <img alt="tests" src="https://img.shields.io/badge/tests-286%20passing-brightgreen">
+  <img alt="tests" src="https://img.shields.io/badge/tests-310%20passing-brightgreen">
 </p>
 
 ---
@@ -36,6 +36,13 @@
   <img src="docs/screenshots/reminder.png" alt="Reminders: 3, 2 or 1 day before, or at the reset" width="270">
 </p>
 <p align="center"><i>Example numbers.</i></p>
+
+### iPhone
+
+An iPhone version is in [`apps/ios`](apps/ios): the same card, list and reminders, written in SwiftUI, with a
+widget, a share extension and a Shortcuts action. It is not on the App Store yet. The steps to publish it are in
+[`docs/app-store`](docs/app-store/PUBLISHING_GUIDE.md), and the design is in
+[the plan](docs/plans/2026-12-28-ios-app-design.md). Everything below is about the Android app.
 
 ---
 
@@ -78,8 +85,8 @@ Demeter (the app) helps you harvest what you're already paying for:
 - **Reminders.** 3, 2 or 1 day before a reset, or at the reset, from the bell beside each tool. Android may
   deliver them a little late. A reminder can also open a ready-made draft in your mail app.
 - **Widget and Quick Settings tile.** What's left on your home screen, and one tap to a usage page.
-- **Mac helper (optional).** If you use the command-line tools, a small read-only helper on your Mac sends
-  their numbers to your phone. See [`apps/bridge`](apps/bridge/README.md).
+- **Automatic updates (optional).** A small read-only helper on your Mac sends your Codex, Claude and Antigravity
+  limits to your phone a few times a day, through your own cloud folder. See [`apps/bridge`](apps/bridge/README.md).
 
 ---
 
@@ -93,8 +100,8 @@ Demeter's privacy isn't a toggle you trust — it's enforced by what the app **s
   or Claude password or an API key. That's a hard product rule, not a default.
 - **On-device OCR.** Screenshot recognition uses a **bundled** ML Kit model that ships inside the
   APK — no cloud call, no model download. The image is read once and never stored.
-- **Locked down by default.** Backups/device-transfer excluded, notifications hide their details on
-  the lock screen, and an optional **Hide Demeter in recent apps** setting applies `FLAG_SECURE` (blocks screenshots and
+- **Locked down by default.** Backups/device-transfer excluded, notifications show only a general
+  line on the lock screen if your phone hides sensitive ones there, and an optional **Hide Demeter in recent apps** setting applies `FLAG_SECURE` (blocks screenshots and
   redacts the app in the recents switcher).
 - **Your data, your call.** Everything lives in a local database you can **export** (JSON) or
   **delete** (Settings → Delete all data wipes every tool, number and reminder).
@@ -103,11 +110,12 @@ Demeter's privacy isn't a toggle you trust — it's enforced by what the app **s
   trade-off: **you tap Send** — it can never fire unattended. Truly automatic email would need a
   server or Gmail API access, i.e. network + credentials, which is exactly what this app refuses.
 - **Reading new screenshots adds no permission.** Demeter reads only the one folder you pick in Android's own
-  folder picker, and each picture once, on your phone. The Mac helper's updates are signed with a key you
-  pair by comparing a fingerprint, and carry only percentages and reset times.
+  folder picker, and each picture once, on your phone.
+- **Automatic updates are signed** by your own Mac with a key you pair by comparing a code. The file carries
+  which tools you use, percentages, reset times, your plan's name and your Mac's name, and is not encrypted.
 
-The only two permissions the app requests: `POST_NOTIFICATIONS` (asked contextually, only when you
-enable a reminder) and `RECEIVE_BOOT_COMPLETED` (to reschedule reminders after a reboot).
+The only two permissions the app requests: `POST_NOTIFICATIONS` (asked when you set a reminder
+or turn on *Read new screenshots*, whose updates come with an Undo) and `RECEIVE_BOOT_COMPLETED` (to reschedule reminders after a reboot).
 
 ---
 

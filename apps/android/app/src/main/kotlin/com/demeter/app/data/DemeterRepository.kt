@@ -327,8 +327,8 @@ class DemeterRepository(
         // Listing the copies too keeps this reading out of every window's reset history.
         inbox.upsertImportRecord(record.copy(undone = true, evidenceRowIdsCsv = takenBack.sorted().joinToString(",")))
         val message = when {
-            kept == 0 -> "Screenshot update undone: ${record.summary}."
-            else -> "Screenshot update partly undone: ${record.summary}. " +
+            kept == 0 -> "Update undone: ${record.summary}."
+            else -> "Update partly undone: ${record.summary}. " +
                 "$kept limit${if (kept == 1) "" else "s"} kept the newer number saved since."
         }
         logEvent(record.accountId, null, "import_undone", message)
@@ -367,6 +367,14 @@ class DemeterRepository(
 
     suspend fun queueForReview(pending: PendingImportEntity) = db.inboxDao().upsertPending(pending)
 
+    /** Forgets the pictures in Review whose limits have all reset since. Returns how many still wait. */
+    suspend fun dropResetPending(): Int {
+        val pending = db.inboxDao().pending().first()
+        val waiting = ImportCodec.stillWaiting(pending, Instant.now()).map { it.id }
+        pending.filter { it.id !in waiting }.forEach { db.inboxDao().deletePending(it.id) }
+        return waiting.size
+    }
+
     suspend fun discardPending(id: String) = db.inboxDao().deletePending(id)
 
     /** What applying a screenshot from Review did. */
@@ -379,7 +387,7 @@ class DemeterRepository(
         /** The provider already has as many accounts as Demeter tracks; the screenshot still waits. */
         data object AccountLimit : ReviewOutcome
 
-        /** Already applied or discarded (a second tap), or nothing was read to apply. */
+        /** Already applied or discarded (a second tap), reset since, or nothing was read to apply. */
         data object Gone : ReviewOutcome
     }
 
@@ -404,7 +412,8 @@ class DemeterRepository(
         db.withTransaction {
             val inbox = db.inboxDao()
             val pending = inbox.pendingById(pendingId) ?: return@withTransaction ReviewOutcome.Gone
-            val windows = ImportCodec.decode(pending.windowsJson)
+            // Limits that have reset while the picture waited are not saved.
+            val windows = ImportCodec.stillWaiting(listOf(pending), Instant.now()).flatMap { ImportCodec.decode(it.windowsJson) }
             // Review only offers Discard for these; never create an account with nothing to put in it.
             if (windows.isEmpty()) return@withTransaction ReviewOutcome.Gone
             val accountId = account() ?: return@withTransaction ReviewOutcome.AccountLimit
@@ -429,7 +438,7 @@ class DemeterRepository(
 
     /**
      * Applies parsed usage windows to [accountId] as evidence observed at [capturedAt].
-     * Windows match existing ones by label; anything new becomes a new window. A window
+     * Windows match existing ones as [ImportEvidence.match] says; anything new becomes a new window. A window
      * whose current evidence is NEWER than the capture is left alone — an old screenshot
      * must never overwrite fresher evidence. Returns the import record (for Undo), or null
      * when nothing was written.
@@ -447,7 +456,7 @@ class DemeterRepository(
         val written = mutableListOf<Long>()
         val labels = mutableListOf<String>()
         for (w in windows) {
-            val match = existing.firstOrNull { it.label.equals(w.label, ignoreCase = true) }
+            val match = ImportEvidence.match(w, windows, existing)
             if (match != null && match.observedAt.isAfter(capturedAt)) continue
             val capacity = when {
                 w.exhausted -> CapacityState.Exhausted

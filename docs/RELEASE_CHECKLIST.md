@@ -1,7 +1,7 @@
 # Demeter — Google Play Release Checklist
 
 **App:** Demeter: AI Usage Reminder (`com.demeter.app`, minSdk 29, targetSdk 36)
-**Status 2026-12-24 (v2.3.0, versionCode 31):** Phases 1 and 3 are configured: targets Android 16 (required for new apps since 2026-08-31), release build is minified, 64-bit native libraries are 16 KB aligned, and only the two expected permissions remain. The walkthrough in 3.4 was done on the minified build on an emulator. **Blocking:** the upload keystore is not on this Mac (Phase 2), so the bundle is unsigned. **Ready:** privacy policy page, listing text, icon, feature graphic and screenshots (`docs/google-play/`). **Still to do:** decide on the provider logos (see the trademark note in the design addendum §8.3), then Phases 5–9.
+**Status 2026-12-28 (v2.4.0, versionCode 33):** Phases 1 and 3 are configured: targets Android 16 (required for new apps since 2026-08-31), release build is minified, 64-bit native libraries are 16 KB aligned, and only the two expected permissions remain. The walkthrough in 3.4 was done on the minified build on an emulator. **Blocking:** the upload keystore is not on this Mac (Phase 2), so the bundle is unsigned. **Ready:** privacy policy page, listing text, icon, feature graphic and screenshots (`docs/google-play/`). **Still to do:** decide on the provider logos (see the trademark note in the design addendum §8.3), then Phases 5–9.
 **Module:** `apps/android/app/build.gradle.kts` is the only Gradle file that changes below.
 
 Work through the phases in order. Each phase assumes the previous one is done.
@@ -96,6 +96,12 @@ Work through the phases in order. Each phase assumes the previous one is done.
 - [ ] **7.2 Create a Closed testing track**, promote the internal build to it, and recruit 12+ real testers (friends/colleagues; a Google Group email list is the easiest management path). All 12 must stay opted-in for the full 14 days — recruit 15+ for buffer.
 - [ ] **7.3 During the 14 days,** ship at least one update if you have fixes (bump versionCode per 1.2), and note tester feedback — Play asks about testing learnings in the production-access application.
 - [ ] **7.4 Apply for production access** in Play Console once eligible, answering the questionnaire about your test.
+
+## Before either store release: automatic updates on real phones
+
+- [ ] **Android:** with the cable out and Google Drive closed, three updates in a row arrive in the background, also after a restart and overnight.
+- [ ] **iPhone:** choosing the iCloud Drive folder works, a new file is read when the app opens, and at least one is read in the background while the phone is locked.
+- [ ] If either fails, take the sentence about automatic updates out of that store's listing, or hide the feature in that app.
 
 ## Phase 8 — Pre-launch report
 

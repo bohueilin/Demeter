@@ -58,6 +58,7 @@ fun SettingsScreen(
     val settings = viewModel.captureVersion.intValue.let { viewModel.capture }
     val accounts by viewModel.repo.accounts().collectAsStateWithLifecycle(initialValue = emptyList())
     val pairings by viewModel.repo.bridgePairings().collectAsStateWithLifecycle<List<BridgePairingEntity>?>(initialValue = null)
+    val now by nowTicker()
     val canPost = rememberCanPost()
     var emailing by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
@@ -78,8 +79,11 @@ fun SettingsScreen(
             )
             val waiting = pairings?.isEmpty() == true || BridgeInbox.decodeUnlinked(settings.bridgeUnlinkedJson).isNotEmpty()
             SettingRow(
-                "Mac helper",
-                if (settings.bridgeTree != null && waiting) "Needs attention" else status(settings.bridgeTree, "Off. For developers: reads your limits on a Mac."),
+                "Automatic updates",
+                when (val status = status(settings.bridgeUri, "Off. Your Mac can send your numbers here by itself.")) {
+                    "On" -> if (waiting) "Needs attention" else BridgeInbox.quietLine(pairings.orEmpty(), now) ?: status
+                    else -> status
+                },
                 onClick = onOpenMac,
             )
         }

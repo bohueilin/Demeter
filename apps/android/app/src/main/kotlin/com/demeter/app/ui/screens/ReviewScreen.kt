@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -37,6 +36,7 @@ import com.demeter.app.data.PendingImportEntity
 import com.demeter.app.data.UsageScreenParser
 import com.demeter.app.platform.NotificationHelper
 import com.demeter.app.platform.TimeFormat
+import com.demeter.app.platform.capture.ScreenshotInbox
 import com.demeter.app.ui.DemeterViewModel
 import com.demeter.domain.model.MonitoredAccount
 import com.demeter.domain.model.Provider
@@ -49,10 +49,11 @@ import java.time.Instant
 @Composable
 fun ReviewScreen(viewModel: DemeterViewModel, onBack: () -> Unit) {
     // Null until the first read, so the page neither flashes "Nothing waiting" nor closes too early.
-    val pending by viewModel.repo.pendingImports()
+    val stored by viewModel.repo.pendingImports()
         .collectAsStateWithLifecycle<List<PendingImportEntity>?>(initialValue = null)
     val accounts by viewModel.repo.accounts().collectAsStateWithLifecycle(initialValue = emptyList())
     val now by nowTicker()
+    val pending = remember(stored, now) { stored?.let { ImportCodec.stillWaiting(it, now) } }
     val context = LocalContext.current
     var answered by remember { mutableStateOf(false) }
     var discarding by remember { mutableStateOf<String?>(null) }
@@ -143,7 +144,8 @@ private fun PendingCard(
                 Column {
                     Text(guess?.displayLabel ?: "Which tool is this?", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                     Text(
-                        "Screenshot ${TimeFormat.agoPhrase(Instant.ofEpochSecond(item.capturedAtEpochSec), now)}",
+                        (if (ScreenshotInbox.UNKNOWN_DATE in item.reason) "Date unknown, added " else "Screenshot ") +
+                            TimeFormat.agoPhrase(Instant.ofEpochSecond(item.capturedAtEpochSec), now),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -159,14 +161,14 @@ private fun PendingCard(
                 Text("Save to", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.titleSmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     choices.forEach {
-                        FilterChip(
+                        Choice(
                             chosen == it.id,
+                            it.nickname,
                             onClick = { chosen = it.id },
-                            label = { Text(it.nickname) },
-                            leadingIcon = { ProviderBadge(it.provider, diameter = 24.dp) },
+                            icon = { ProviderBadge(it.provider, diameter = 24.dp) },
                         )
                     }
-                    if (canAdd) FilterChip(chosen == "", onClick = { chosen = "" }, label = { Text("New ${guess?.displayLabel} account") })
+                    if (canAdd) Choice(chosen == "", "New ${guess?.displayLabel} account", onClick = { chosen = "" })
                 }
             }
             if (!showAll && accounts.any { it.provider != guess }) {

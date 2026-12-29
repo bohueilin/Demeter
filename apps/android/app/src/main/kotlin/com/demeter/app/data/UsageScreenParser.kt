@@ -37,33 +37,38 @@ object UsageScreenParser {
     )
 
     private val NAMED_RESET = Regex("""^((?:weekly|daily|monthly|session)\s+(?:usage\s+)?limit)\s+resets\b""", RegexOption.IGNORE_CASE)
-    private val PCT = Regex("""(\d{1,3})\s*%""")
-    private val SPLIT_AMOUNT = Regex("""(\d\s?%)\s+(?=(?:used|remaining|left)\b)""", RegexOption.IGNORE_CASE)
+    // Numbers are read as [0-9]: on Android \d also matches the digits of every other script, and
+    // toDouble() throws on those. \p{Nd} is any script's digit, where one only has to be noticed.
+    /** "62", or "99.5" whole: never just the digits after the point. Read with [wholePercent]. */
+    internal const val PERCENT_NUMBER = """(?<![\p{Nd}.,])([0-9]{1,3}(?:[.,][0-9]+)?)"""
+    private val PCT = Regex("""$PERCENT_NUMBER\s*%""")
+    private val SPLIT_AMOUNT = Regex("""([0-9]\s?%)\s+(?=(?:used|remaining|left)\b)""", RegexOption.IGNORE_CASE)
     private val USED_HINT = Regex("""%\s*u""", RegexOption.IGNORE_CASE)
     private val REMAINING_HINT = Regex("""%\s*(r|l)""", RegexOption.IGNORE_CASE)
     // At most four digits each: a real reset is never 10,000 days away, and a bigger number
     // would overflow the date arithmetic. A longer number is simply not read as a reset.
     private val RESET_REL = Regex(
-        """in\s+(?:(\d{1,4})\s*(?:days?|d)\b)?\s*(?:(\d{1,4})\s*(?:hours?|hrs?|h)\b)?\s*(?:(\d{1,4})\s*(?:minutes?|mins?|min|m)\b)?""",
+        """in\s+(?:([0-9]{1,4})\s*(?:days?|d)\b)?\s*(?:([0-9]{1,4})\s*(?:hours?|hrs?|h)\b)?\s*(?:([0-9]{1,4})\s*(?:minutes?|mins?|min|m)\b)?""",
         RegexOption.IGNORE_CASE,
     )
     // "3:50 PM", "11:24 p.m.", "19:18", "3pm". Minutes and am/pm are both optional here, so
     // timeOf() skips bare numbers: those are days and years.
-    private val TIME = Regex("""(\d{1,2})(?::(\d{2}))?\s*(?:([ap])\.?\s?m\b\.?)?""", RegexOption.IGNORE_CASE)
+    private val TIME = Regex("""([0-9]{1,2})(?::([0-9]{2}))?\s*(?:([ap])\.?\s?m\b\.?)?""", RegexOption.IGNORE_CASE)
     // "at …", "5:2…", "3pm", "noon" mean the screen showed a time, even when it can't be read.
-    private val CLAIMS_TIME = Regex("""\bat\b|\d:\d|\d\s*[ap]\.?\s?m\b|\bnoon\b|\bmidnight\b""", RegexOption.IGNORE_CASE)
+    private val CLAIMS_TIME = Regex("""\bat\b|\p{Nd}:\p{Nd}|\p{Nd}\s*[ap]\.?\s?m\b|\bnoon\b|\bmidnight\b""", RegexOption.IGNORE_CASE)
     private val STATUS_BAR = Regex("""^\s*\d{1,2}:\d{2}\b""")
     // "Updated just now" / "Updated 3 min ago" says how fresh the page is; it is never a row.
     private val UPDATED = Regex("""^\s*(last\s+)?updated\b""", RegexOption.IGNORE_CASE)
     private val PLAN_TIER = Regex("""\(\d+x\)""") // "Max (20x)", "Max (5x)"
-    private val MD_DATE = Regex("""\b(\d{1,2})/(\d{1,2})\b""") // "8/11", "8/12" (ChatGPT "Expires 8/11")
+    private val MD_DATE = Regex("""\b([0-9]{1,2})/([0-9]{1,2})\b""") // "8/11", "8/12" (ChatGPT "Expires 8/11")
     private val SHORT_DATE = java.time.format.DateTimeFormatter.ofPattern("MMM d", java.util.Locale.ENGLISH)
     private const val MONTH =
         """(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?"""
     // "Jul 21, 2026 3:50 PM", "October 31": month name, day, optional year.
-    private val MONTH_DAY = Regex("""\b$MONTH\s+(\d{1,2})\b(?:,?\s*(\d{4}))?""", RegexOption.IGNORE_CASE)
+    private val MONTH_DAY = Regex("""\b$MONTH\s+([0-9]{1,2})\b(?:,?\s*([0-9]{4}))?""", RegexOption.IGNORE_CASE)
     // "27 Aug at 10:18": day first, as Gemini writes it in day-first locales.
-    private val DAY_MONTH = Regex("""\b(\d{1,2})\s+$MONTH\b(?:,?\s*(\d{4}))?""", RegexOption.IGNORE_CASE)
+    // Never the minutes of a time: "19:30 Dec 31" is not 30 Dec.
+    private val DAY_MONTH = Regex("""(?<![:\p{Nd}])([0-9]{1,2})\s+$MONTH\b(?:,?\s*([0-9]{4}))?""", RegexOption.IGNORE_CASE)
     private val MONTHS = mapOf(
         "jan" to 1, "feb" to 2, "mar" to 3, "apr" to 4, "may" to 5, "jun" to 6,
         "jul" to 7, "aug" to 8, "sep" to 9, "oct" to 10, "nov" to 11, "dec" to 12,
@@ -116,8 +121,7 @@ object UsageScreenParser {
         val result = mutableListOf<ParsedWindow>()
         pctLines.forEachIndexed { idx, pct ->
             val pctMatch = PCT.find(pct.text) ?: return@forEachIndexed
-            val pctVal = pctMatch.groupValues[1].toIntOrNull()?.coerceIn(0, 100)
-                ?: return@forEachIndexed
+            val pctVal = wholePercent(pctMatch.groupValues[1])
             // "used" → complement is remaining; "remaining"/"left" is taken as-is.
             val saysUsed = USED_HINT.containsMatchIn(pct.text)
             val saysLeft = REMAINING_HINT.containsMatchIn(pct.text)
@@ -249,13 +253,16 @@ object UsageScreenParser {
         val result = mutableListOf<ParsedWindow>()
         var label: String? = null
         var reset: String? = null
+        var justAdded = false // whether the latest amount was kept
 
         for (line in lines) {
             when {
                 PCT.containsMatchIn(line) -> {
-                    val pctVal = PCT.find(line)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(0, 100)
+                    val pctVal = PCT.find(line)?.let { wholePercent(it.groupValues[1]) }
                     val saysUsed = USED_HINT.containsMatchIn(line)
+                    justAdded = false
                     if (pctVal != null && label != null && (saysUsed || REMAINING_HINT.containsMatchIn(line))) {
+                        justAdded = true
                         val used = if (saysUsed) pctVal else 100 - pctVal
                         val parsedReset = reset?.let { parseReset(it, now, zone) }
                         result += ParsedWindow(
@@ -274,13 +281,13 @@ object UsageScreenParser {
                 }
                 UPDATED.containsMatchIn(line) -> Unit
                 isResetLine(line) || isUnusedLine(line) || isStartsLine(line) -> {
-                    val above = result.lastOrNull()
                     if (label != null) {
                         reset = line
-                    } else if (above != null && above.resetText == null) {
+                    } else if (justAdded && result.last().resetText == null) {
+                        // After an amount that was left out, the reset is that limit's, not this one's.
                         val parsed = parseReset(line, now, zone)
                         result[result.lastIndex] =
-                            above.copy(resetAt = parsed?.at, resetText = line, resetTimeShown = parsed?.timeShown ?: true)
+                            result.last().copy(resetAt = parsed?.at, resetText = line, resetTimeShown = parsed?.timeShown ?: true)
                     }
                 }
                 isHeaderLine(line) -> Unit // ignore section headers / links / plan tier
@@ -288,6 +295,13 @@ object UsageScreenParser {
             }
         }
         return result
+    }
+
+    /** "99.5" → 100: Demeter shows whole percents. */
+    internal fun wholePercent(number: String): Int {
+        val exact = number.replace(',', '.').toDouble()
+        // Only a page that says 100 or 0 means "used up" or "untouched": 99.6 stays 99, and 0.4 is 1.
+        return if (exact > 0 && exact < 100) Math.round(exact).toInt().coerceIn(1, 99) else exact.toInt().coerceAtMost(100)
     }
 
     private fun isStartsLine(t: String) = t.contains("starts when", ignoreCase = true)
@@ -308,7 +322,10 @@ object UsageScreenParser {
     private fun isResetLine(t: String) = t.contains("reset", ignoreCase = true)
 
     private fun isUnusedLine(t: String) =
-        t.contains("haven't used", ignoreCase = true) || t.contains("havent used", ignoreCase = true)
+        HAVENT_USED.containsMatchIn(t)
+
+    // Pages write the apostrophe straight or curly, and OCR can drop it.
+    private val HAVENT_USED = Regex("haven['\u2019]?t used", RegexOption.IGNORE_CASE)
 
     // "5 hour", "5-hour", "5h": a span of hours, never part of a model name like "GPT-4o".
     private val HOUR_SPAN = Regex("""\b\d+[\s-]*(?:hours?|hrs?|h)\b""", RegexOption.IGNORE_CASE)

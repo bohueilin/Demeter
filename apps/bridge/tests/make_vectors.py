@@ -67,8 +67,11 @@ def payload(**changes):
 
 
 def envelope(key, payload_bytes, key_id=None):
+    """As bridges before the "pairing" member wrote it: phones must keep accepting that."""
     key_id = key_id or bridge.key_id_of(bridge.public_key_der(key))
-    return json.dumps(bridge.build_envelope(key, key_id, payload_bytes), indent=2) + "\n"
+    env = bridge.build_envelope(key, key_id, payload_bytes, None)
+    del env["pairing"]
+    return json.dumps(env, indent=2) + "\n"
 
 
 def tampered(envelope_text):
@@ -99,6 +102,7 @@ def main():
             dict(pairing, key_id=bridge.key_id_of(stranger_spki)), indent=2) + "\n",
         "envelopes": {
             "valid": valid,
+            "with_pairing": json.dumps(dict(json.loads(valid), pairing=pairing), indent=2) + "\n",
             "tampered": tampered(valid),
             "wrong_key": envelope(STRANGER_KEY, payload(), key_id=key_id),
             "unknown_key": envelope(STRANGER_KEY, payload()),

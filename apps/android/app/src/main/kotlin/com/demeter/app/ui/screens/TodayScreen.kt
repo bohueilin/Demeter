@@ -35,6 +35,9 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.pullToRefresh
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -75,6 +78,7 @@ fun TodayScreen(
     onEditReminder: (accountId: String, windowId: String) -> Unit,
     onOpenReview: () -> Unit,
     onOpenCapture: () -> Unit,
+    onOpenAutomatic: () -> Unit,
 ) {
     // Null until the first read, so "add your tools" never flashes before the tools arrive.
     val loaded by viewModel.repo.accounts().collectAsStateWithLifecycle<List<MonitoredAccount>?>(initialValue = null)
@@ -105,7 +109,11 @@ fun TodayScreen(
         )
     }
 
-    val notice = todayNotice(viewModel, accounts, limits, rules, onOpenReview, onOpenCapture, onAddTool)
+    val notice = todayNotice(viewModel, accounts, limits, rules, onOpenReview, onOpenCapture, onOpenAutomatic, onAddTool)
+    // Pulling asks for the Mac's latest file, so there is nothing to pull for without one.
+    val canPull = viewModel.captureVersion.intValue.let { viewModel.capture.bridgeUri != null }
+    val pull = rememberPullToRefreshState()
+    var refreshing by remember { mutableStateOf(false) }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -121,7 +129,16 @@ fun TodayScreen(
             if (accounts.isNotEmpty()) MainButton(if (limits.isEmpty()) "Add my numbers" else "Update my numbers") { onUpdate(null) }
         },
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding), Alignment.TopCenter) {
+        Box(
+            Modifier.fillMaxSize().padding(padding).pullToRefresh(refreshing, pull, enabled = canPull) {
+                refreshing = true
+                viewModel.runCaptureNow {
+                    refreshing = false
+                    viewModel.message.value = DemeterViewModel.Message(it)
+                }
+            },
+            Alignment.TopCenter,
+        ) {
             LazyColumn(
                 Modifier.widthIn(max = PAGE_WIDTH).fillMaxSize(),
                 contentPadding = PaddingValues(start = 20.dp, top = 4.dp, end = 20.dp, bottom = 16.dp),
@@ -180,6 +197,7 @@ fun TodayScreen(
                             limit == null || limit.projection != null -> "Update"
                             else -> null
                         },
+                        isWaiting = blockedBy(recorded, now) != null, // some left, but not to use now
                         now = now,
                         reminderOn = limit != null && rules.any { it.windowId == limit.id && it.enabled },
                         onOpen = { onOpenTool(account.id) },
@@ -193,6 +211,7 @@ fun TodayScreen(
                 if (unranked.isNotEmpty()) item(key = "also") { ListLabel("Tracked, never suggested") }
                 rows(unranked)
             }
+            if (canPull) PullToRefreshDefaults.Indicator(pull, refreshing)
         }
     }
 }
@@ -218,12 +237,18 @@ internal fun nothingToRush(
     now: Instant,
     zone: ZoneId = ZoneId.systemDefault(),
 ): Pair<String, String> {
-    val tools = order.filter(::isRanked).ifEmpty { order }
-    // The tools with a number since their last reset. The others may well be free to use.
-    val known = tools.mapNotNull { tool ->
-        currentLead(limits[tool.id].orEmpty(), now, zone)?.takeIf { it.projection == null }?.let { tool to it }
+    val ranked = order.filter(::isRanked)
+    val tools = ranked.ifEmpty { order }
+    // What is known of a tool since its last reset: its main limit, or the 5-hour one it waits for.
+    fun knownLimit(tool: MonitoredAccount): UsageWindow? {
+        val recorded = limits[tool.id].orEmpty()
+        return currentLead(recorded, now, zone)?.takeIf { it.projection == null } ?: blockedBy(recorded, now, zone)
     }
-    if (known.isEmpty()) return "Add your numbers" to "Then Demeter can tell you which tool to use next."
+    // The others may well be free to use.
+    val known = tools.mapNotNull { tool -> knownLimit(tool)?.let { tool to it } }
+    // Perplexity alone is never suggested, so that isn't promised.
+    val then = if (ranked.isEmpty()) "Then Demeter can show what's left and when it resets." else "Then Demeter can tell you which tool to use next."
+    if (known.isEmpty()) return "Add your numbers" to then
 
     fun soonest(limits: List<Pair<MonitoredAccount, UsageWindow>>): Pair<String, String>? =
         limits.filter { it.second.resetAt != null }.minByOrNull { it.second.resetAt!! }?.let { (tool, limit) ->
@@ -234,14 +259,20 @@ internal fun nothingToRush(
         (lead.takeIf(::isUsedUp) ?: blockedBy(limits[tool.id].orEmpty(), now, zone))?.let { tool to it }
     }
     if (waiting.size < known.size) {
-        val (tool, reset) = soonest(known) ?: return "Nothing to rush" to "No reset is coming up."
+        val (tool, reset) = soonest(known) ?: return "Add a reset time" to then
+        // Only Perplexity: Demeter never suggests it, however much would be lost.
+        if (ranked.isEmpty()) return "Next reset: $tool" to "It resets $reset."
         return "Nothing to rush" to "Next reset: $tool, $reset."
     }
+    // A tool that only waits for its 5-hour limit still has some left, and so may Perplexity.
+    val someLeft = order.any { tool -> knownLimit(tool)?.let { !isUsedUp(it) } == true }
     tools.firstOrNull { tool -> known.none { it.first == tool } }?.let {
-        return "Try ${it.nickname}" to "Every tool with a number is used up. Add ${it.nickname}'s number to see what's left."
+        val why = if (someLeft) "There is nothing else to suggest." else "Every tool with a number is used up."
+        return "Try ${it.nickname}" to "$why Add ${it.nickname}'s number to see what's left."
     }
-    val (tool, reset) = soonest(waiting) ?: return "Everything is used up" to "Demeter doesn't know yet when it comes back."
-    return "Everything is used up" to "$tool is back first: $reset."
+    val title = if (someLeft) "Nothing to suggest" else "Everything is used up"
+    val (tool, reset) = soonest(waiting) ?: return title to "Demeter doesn't know yet when the next tool comes back."
+    return title to "$tool is back first: $reset."
 }
 
 /** "Current session: used up. Back in 2h 59m" */
@@ -328,7 +359,7 @@ private fun CalmCard(title: String, body: String, modifier: Modifier = Modifier,
         shape = RoundedCornerShape(24.dp),
     ) {
         Column(Modifier.padding(24.dp)) {
-            Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(6.dp))
             Text(body, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             action?.let { (label, onClick) ->
@@ -345,6 +376,7 @@ private fun ToolRow(
     limit: UsageWindow?,
     line: String,
     ask: String?,
+    isWaiting: Boolean,
     now: Instant,
     reminderOn: Boolean,
     onOpen: () -> Unit,
@@ -354,6 +386,15 @@ private fun ToolRow(
 ) {
     val colors = MaterialTheme.colorScheme
     val percent = limit?.takeIf { ask == null }?.let(::percentLeft)
+    val isLarge = isLargeText()
+    val amount: @Composable () -> Unit = {
+        if (percent != null) {
+            Column(horizontalAlignment = if (isLarge) Alignment.Start else Alignment.End) {
+                AmountLeft(percent, 22.sp, MaterialTheme.typography.bodyMedium)
+                Text(TimeFormat.agoPhrase(limit.observedAt, now), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            }
+        }
+    }
     Card(
         onClick = onOpen,
         modifier = modifier.fillMaxWidth(),
@@ -372,22 +413,16 @@ private fun ToolRow(
                             style = MaterialTheme.typography.bodyMedium.copy(lineBreak = LineBreak.Heading),
                             color = colors.onSurfaceVariant,
                         )
+                        if (isLarge) amount()
                     }
-                    if (percent != null) {
+                    if (!isLarge) {
                         Spacer(Modifier.width(8.dp))
-                        Column(horizontalAlignment = Alignment.End) {
-                            AmountLeft(percent, 22.sp, MaterialTheme.typography.bodyMedium)
-                            Text(
-                                TimeFormat.agoPhrase(limit.observedAt, now),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.onSurfaceVariant,
-                            )
-                        }
+                        amount()
                     }
                 }
                 if (percent != null) {
                     Spacer(Modifier.height(8.dp))
-                    AmountBar(percent, if (isOld(limit, now)) colors.outline else colors.tertiary, colors.surfaceVariant)
+                    AmountBar(percent, if (isWaiting || isOld(limit, now)) colors.outline else colors.tertiary, colors.surfaceVariant)
                 }
             }
             if (ask != null) {

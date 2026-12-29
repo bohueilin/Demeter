@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import com.demeter.app.DemeterApp
 import com.demeter.app.platform.widget.UsageWidget
+import com.demeter.app.ui.screens.isFullReset
 import com.demeter.domain.reminder.DeliveryDecision
 import com.demeter.domain.reminder.ReminderPolicy
 import kotlinx.coroutines.CoroutineScope
@@ -112,7 +113,7 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                 repo.logEvent(
                     entry.accountId, entry.windowId, "delivered",
                     if (entry.leadMinutes == 0) {
-                        "Reminder sent $timing: the limit has reset."
+                        "Reminder sent $timing: ${if (isFullReset(window)) "the extra reset has expired" else "the limit has reset"}."
                     } else {
                         "Reminder sent $timing, ${TimeFormat.leadPhrase(entry.leadMinutes)} before the reset."
                     },

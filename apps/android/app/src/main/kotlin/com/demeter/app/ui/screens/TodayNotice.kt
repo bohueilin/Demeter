@@ -17,6 +17,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -25,8 +26,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.demeter.app.data.ImportCodec
 import com.demeter.app.data.SampleData
 import com.demeter.app.platform.NotificationHelper
+import com.demeter.app.platform.capture.BridgeInbox
 import com.demeter.app.platform.capture.FolderGrants
 import com.demeter.app.ui.DemeterViewModel
 import com.demeter.domain.model.MonitoredAccount
@@ -48,10 +51,14 @@ internal fun todayNotice(
     rules: List<ReminderRule>,
     onOpenReview: () -> Unit,
     onOpenCapture: () -> Unit,
+    onOpenAutomatic: () -> Unit,
     onAddTool: () -> Unit,
 ): Notice? {
     val context = LocalContext.current
-    val pending by viewModel.repo.pendingImports().collectAsStateWithLifecycle(initialValue = emptyList())
+    val stored by viewModel.repo.pendingImports().collectAsStateWithLifecycle(initialValue = emptyList())
+    val pairings by viewModel.repo.bridgePairings().collectAsStateWithLifecycle(initialValue = emptyList())
+    val now by nowTicker()
+    val pending = remember(stored, now) { ImportCodec.stillWaiting(stored, now) }
     val settings = viewModel.captureVersion.intValue.let { viewModel.capture }
     val canPost = rememberCanPost()
     // One offer a visit: whatever the answer, it isn't met with the next request.
@@ -63,6 +70,7 @@ internal fun todayNotice(
 
     val (examples, own) = accounts.partition { it.nickname.endsWith(SampleData.SUFFIX) }
     val tree = settings.screenshotTree
+    val quietMac = if (settings.bridgeUri != null) BridgeInbox.quietLine(pairings, now) else null
     return when {
         pending.isNotEmpty() -> Notice(
             if (pending.size == 1) "1 picture needs a look." else "${pending.size} pictures need a look.",
@@ -76,6 +84,7 @@ internal fun todayNotice(
             Notice("Some of these tools are examples.", "Remove them", { viewModel.clearSamples {} })
         }
         answered -> null
+        quietMac != null -> Notice(quietMac, "Check", onOpenAutomatic, onDismiss = { answered = true })
         !canPost && !settings.reminderNudgeDismissed && rules.any { it.enabled && own.any { a -> a.id == it.accountId } } -> Notice(
             "Get a reminder before a limit resets?", "Turn on",
             {

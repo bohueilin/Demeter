@@ -1,24 +1,32 @@
 # Demeter Bridge protocol v1
 
 The contract between `demeter-bridge` (a read-only collector on the owner's Mac) and the
-Demeter Android app. Demeter has no network permission, so the bridge never talks to the
-phone directly: it writes two small files into a folder the phone can read, and a
-**carrier** moves them there (`adb push` today; a synced folder later).
+Demeter apps for Android and iPhone. Demeter has no network permission, so the app and the bridge never talk to
+each other: the bridge writes two small files, and a **carrier** puts them in a folder the phone
+can read. The carrier is `adb push`, over USB or, if the owner turns on Wireless debugging, their
+own Wi-Fi; or a folder the owner chooses, normally one in their own iCloud Drive or Google Drive.
+Both can be used at once. The files are signed, not encrypted: whoever can open the folder can read
+the percentages, reset times, plan name and the Mac's name.
 
 Design rationale: [`docs/plans/2026-11-28-automatic-capture-design.md`](plans/2026-11-28-automatic-capture-design.md) §6.
 
 ## Folder
 
-The phone folder is `Documents/DemeterBridge/` in shared storage
+With adb, the phone folder is `Documents/DemeterBridge/` in shared storage
 (`/sdcard/Documents/DemeterBridge/` over adb). The user grants Demeter read access to it once
-through the system folder picker. It holds exactly two files:
+through the system folder picker. In a cloud drive the folder is `Demeter`; the person picks the
+folder (iPhone) or `demeter-bridge.json` itself (Android) once. Either folder holds two files:
 
 | File | Written when | Purpose |
 |---|---|---|
-| `demeter-bridge-pairing.json` | `demeter-bridge setup` / `pair` | Announces the bridge's public key |
-| `demeter-bridge.json` | every successful `demeter-bridge run` | The latest signed snapshot |
+| `demeter-bridge-pairing.json` | `demeter-bridge setup` / `pair` | Announces the bridge's public key, for apps that do not read `pairing` below |
+| `demeter-bridge.json` | every successful `demeter-bridge run` | The latest signed snapshot. Enough on its own to pair and to update |
 
-Carriers replace files atomically: write `<name>.tmp`, then rename over `<name>`.
+The adb carrier replaces files atomically: write `<name>.tmp`, then rename over `<name>`. The folder
+carrier overwrites the same file **in place** and never renames, because a cloud app can treat a
+rename as a new file, and the phone would lose the one it was given. A phone can therefore see a
+half-written file: it fails to parse or to verify, changes nothing, and is read again later. A file's
+modified time means nothing; only the signed content dates a number.
 
 ## Keys and fingerprint
 
@@ -27,7 +35,7 @@ Carriers replace files atomically: write `<name>.tmp`, then rename over `<name>`
 - `public_key` is the SubjectPublicKeyInfo DER encoding, base64 (standard alphabet, padded).
   For P-256 it is 91 bytes.
 - `key_id` = the first 16 bytes of SHA-256(SPKI DER), as 32 lowercase hex characters.
-- **Fingerprint** shown to people = `key_id` upper-cased in groups of four separated by
+- **Fingerprint** ("code" in texts for people) = `key_id` upper-cased in groups of four separated by
   spaces, e.g. `7F3A 91C2 0B4D 88E1 5A2C 9D03 E6F7 1B28`. The Mac prints it; the phone shows
   it; the user confirms they match. That confirmation is the trust anchor.
 
@@ -59,9 +67,14 @@ must be unpaired and paired again.
   "format": "demeter.bridge/1",
   "key_id": "7f3a91c20b4d88e15a2c9d03e6f71b28",
   "payload": "<base64 of the exact UTF-8 bytes of the payload JSON>",
-  "sig": "<base64 DER-encoded ECDSA signature over those same bytes>"
+  "sig": "<base64 DER-encoded ECDSA signature over those same bytes>",
+  "pairing": { "format": "demeter.bridge.pairing/1", "…": "exactly the pairing file's object" }
 }
 ```
+
+`pairing` is **not signed** and is absent in files from older bridges; older apps ignore it. It is the
+same *proposal* as the pairing file, checked by the same rules, and earns no trust until the person has
+confirmed the fingerprint. For a phone already paired it changes nothing.
 
 The signature covers the **decoded payload bytes**, so no JSON canonicalisation is needed.
 The signature is ASN.1 DER (X9.62), at most 72 bytes (shorter when r or s has a leading zero byte) — not raw r‖s. Verifiers must not enforce a length.
@@ -108,7 +121,7 @@ The signature is ASN.1 DER (X9.62), at most 72 bytes (shorter when r or s has a 
 | `window_minutes` | int or null | Window length. Classify by this, never by slot position. |
 | `used_percent` | number or null | Percent **used**, 0–100. Vendors can report > 100; the bridge clamps to 0–100. Null when unknown. |
 | `resets_at` | int or null | Epoch **seconds** of the next reset. Null when the vendor gave none. |
-| `observed_at` | int, epoch seconds | When the vendor value was read. Becomes the evidence's observation time on the phone. |
+| `observed_at` | int, epoch seconds | When the vendor value was read. A reading can be sent again in later snapshots, always with this original time. Becomes the evidence's observation time on the phone. |
 | `plan` | string or null | Vendor plan label, informational only. |
 | `feed` | string | `codex-app-server`, `codex-rollout`, `claude-usage-report`, `antigravity-usage`. |
 | `feed_basis` | string | `documented` or `observed` (first-party but undocumented). |
@@ -128,6 +141,13 @@ window.
 | Claude usage report | `percent` used, ISO 8601 `resets_at`; `scope.model.display_name` names a scoped limit | ISO → epoch s; length from `kind`, else `group` |
 | Antigravity `/usage` | `remaining_fraction` 0–1, ISO 8601 `reset_time` | used = 100 × (1 − fraction); an unused window's reset is always "one window from now", so it is sent as null |
 
+### How often each tool is asked
+
+Codex on every run (15 minutes). Claude Code and Antigravity at most every 8 hours, and again once a
+known reset has passed since the last ask, but never twice within an hour. In between, and when an ask
+fails, the last windows are sent again unchanged. A report that says it is a last-known or cached one
+is not used, because its real time is unknown. So `issued_at` is not when a number was read.
+
 ## Phone acceptance rules (in order)
 
 1. `format` is `demeter.bridge/1`; `key_id` belongs to a paired bridge.
@@ -146,4 +166,4 @@ ignored: …") so a broken bridge never looks healthy.
 - Read, store, or forward a provider credential, token, cookie, or `auth.json`.
 - Call a private or undocumented provider endpoint, or send a prompt.
 - Put anything in the payload beyond the fields above (no email, no hostname beyond the
-  user-visible `name`, no prompts, no file paths).
+  user-visible `name` in the pairing object, no prompts, no file paths).

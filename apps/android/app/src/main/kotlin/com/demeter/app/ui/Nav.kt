@@ -79,6 +79,7 @@ fun DemeterNavHost(nav: NavHostController, viewModel: DemeterViewModel) {
                 onEditReminder = ::reminder,
                 onOpenReview = { nav.navigate("review") },
                 onOpenCapture = { nav.navigate("capture") },
+                onOpenAutomatic = { nav.navigate("mac") },
             )
         }
         composable("update?accountId={accountId}", optional("accountId")) { entry ->
@@ -96,6 +97,7 @@ fun DemeterNavHost(nav: NavHostController, viewModel: DemeterViewModel) {
                     }
                 },
                 onTypeIn = ::typeIn,
+                onOpenAutomatic = { nav.navigate("mac") },
             )
         }
         composable("limit/{accountId}?limitId={limitId}", optional("limitId")) { entry ->

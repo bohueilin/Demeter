@@ -1,9 +1,14 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package com.demeter.app.ui.screens
 
+import android.content.Intent
+import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -41,7 +46,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.demeter.app.bridge.BridgeProtocol
 import com.demeter.app.bridge.PairingProposal
 import com.demeter.app.data.BridgePairingEntity
 import com.demeter.app.data.MAX_ACCOUNTS_PER_PROVIDER
@@ -51,21 +55,21 @@ import com.demeter.app.platform.capture.BridgeInbox
 import com.demeter.app.platform.capture.FolderGrants
 import com.demeter.app.ui.DemeterViewModel
 import com.demeter.domain.model.Provider
+import com.demeter.domain.model.SourceType
 import kotlinx.coroutines.launch
-import java.time.Duration
 import java.time.Instant
 
 /**
- * Pairing and status for the Mac helper. Trust is established by the person comparing two
- * fingerprints — the one the Mac printed and the one shown here — never automatically.
+ * Automatic updates from the person's Mac: pairing and status. Trust is established by the person
+ * comparing two codes — the one the Mac printed and the one shown here — never automatically.
  */
 @Composable
 fun MacHelperScreen(viewModel: DemeterViewModel, onBack: () -> Unit) {
     val context = LocalContext.current
     val version by viewModel.captureVersion
     val now by nowTicker()
-    val tree = remember(version) { viewModel.capture.bridgeTree }
-    val granted = remember(version, tree) { tree != null && FolderGrants.isGranted(context, tree) }
+    val source = remember(version) { viewModel.capture.bridgeUri }
+    val granted = remember(version, source) { source != null && FolderGrants.isGranted(context, source) }
     val pairings by viewModel.repo.bridgePairings().collectAsStateWithLifecycle(initialValue = emptyList())
     val links by viewModel.repo.bridgeLinks().collectAsStateWithLifecycle(initialValue = emptyList())
     val accounts by viewModel.repo.accounts().collectAsStateWithLifecycle(initialValue = emptyList())
@@ -75,12 +79,16 @@ fun MacHelperScreen(viewModel: DemeterViewModel, onBack: () -> Unit) {
         .filter { q -> pairings.any { it.bridgeId == q.bridgeId } }
     val ignored = remember(version) { viewModel.capture.bridgeIgnoredKeys.sorted() }
     var proposal by remember { mutableStateOf<PairingProposal?>(null) }
-    // "Check again" found nothing. Cleared once a pairing file shows up, so the line never
-    // sits under (or, after "Not now", returns without) a fingerprint card that proves otherwise.
+    // A cloud file can take seconds to arrive: nothing is said to be missing before it has been looked for.
+    var looked by remember(source) { mutableStateOf(false) }
+    // "Check again" found nothing. Cleared once a pairing shows up, so the line never
+    // sits under (or, after "Not now", returns without) a code card that proves otherwise.
     var nothingYet by remember { mutableStateOf(false) }
+    val usesCable = source != null && DocumentsContract.isTreeUri(source)
     val scope = rememberCoroutineScope()
-    LaunchedEffect(version, tree, pairings) {
+    LaunchedEffect(version, source, pairings) {
         proposal = viewModel.loadBridgeProposal()
+        looked = true
         if (proposal != null) nothingYet = false
     }
     var checkResult by remember { mutableStateOf<String?>(null) }
@@ -93,9 +101,15 @@ fun MacHelperScreen(viewModel: DemeterViewModel, onBack: () -> Unit) {
         canAddAccount = accounts.count { it.provider == q.provider } < MAX_ACCOUNTS_PER_PROVIDER,
     )
 
-    val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) viewModel.chooseBridgeFolder(uri)
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) viewModel.chooseBridge(uri)
     }
+    val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) viewModel.chooseBridge(uri)
+    }
+    // Any type: cloud apps disagree on what a .json file is, and would grey it out.
+    val chooseFile = { pickFile.launch(arrayOf("*/*")) }
+    val chooseFolder = { pickFolder.launch(FolderGrants.initialUri("Documents/DemeterBridge")) }
 
     confirmUnpair?.let { pairing ->
         AlertDialog(
@@ -104,7 +118,7 @@ fun MacHelperScreen(viewModel: DemeterViewModel, onBack: () -> Unit) {
             text = {
                 Text(
                     "Its limits keep their last numbers but stop updating. To use it again, you compare " +
-                        "fingerprints and say where each limit goes.",
+                        "the code and say where each limit goes.",
                 )
             },
             confirmButton = {
@@ -123,8 +137,8 @@ fun MacHelperScreen(viewModel: DemeterViewModel, onBack: () -> Unit) {
             title = { Text("Stop updates from your Mac?") },
             text = {
                 Text(
-                    "Demeter stops reading the folder and unpairs your Mac. Limits it updated keep their last " +
-                        "numbers. To use it again, choose the folder, compare fingerprints, and say where each limit goes.",
+                    "Demeter stops reading your Mac's numbers and unpairs it. Limits it updated keep their last " +
+                        "numbers. To use it again, choose the file, compare the code, and say where each limit goes.",
                 )
             },
             confirmButton = {
@@ -137,33 +151,36 @@ fun MacHelperScreen(viewModel: DemeterViewModel, onBack: () -> Unit) {
         )
     }
 
-    Page("Mac helper", onBack) {
-        Text(
-            "A small helper on your Mac asks Codex, Claude Code and Antigravity for their own usage numbers and passes " +
-                "them to this phone every 15 minutes while it's connected. It never touches passwords, tokens or cookies.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(10.dp))
-
-        if (tree == null || !granted) {
-            Step(1, "Set it up on your Mac", "A few commands in the Terminal, with this phone connected.") {
-                TextButton(onClick = { ProviderLinks.open(context, ProviderLinks.MAC_HELPER) }, FlushLeft) { Text("Open the instructions") }
+    Page("Automatic updates", onBack, snackbar = messageHost(viewModel)) {
+        if (source == null || !granted) {
+            Text(
+                "Your Mac can send your numbers here a few times a day, while it's awake.\n\n" +
+                    "It covers ChatGPT's Codex limit, Claude, and Gemini's Antigravity limit. Muse and Perplexity still need a screenshot.",
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Spacer(Modifier.height(10.dp))
+            Step(1, "Set up your Mac", "You do this once. Your Mac then saves your numbers in your own cloud folder, such as Google Drive.") {
+                TextButton(onClick = {
+                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, ProviderLinks.MAC_HELPER)
+                    context.startActivity(Intent.createChooser(send, "Send the guide to your Mac"))
+                }, FlushLeft) { Text("Send the guide to your Mac") }
             }
-            Step(2, "Choose the DemeterBridge folder", "Your Mac puts it in Documents on this phone.") {
-                if (tree != null) StatusLine(ok = false, text = "Demeter can no longer read ${FolderGrants.displayPath(tree)}")
-                Row(
-                    Modifier.padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    FilledTonalButton(onClick = { pickFolder.launch(FolderGrants.initialUri("Documents/DemeterBridge")) }) {
-                        Text(if (tree == null) "Choose the folder" else "Choose folder again")
-                    }
-                    if (tree != null) TurnOffMacButton { confirmTurnOff = true }
+            Step(2, "Choose the file", "It's called demeter-bridge.json, in the Demeter folder of your cloud.") {
+                if (source != null) StatusLine(ok = false, text = "Demeter can no longer read ${FolderGrants.displayPath(source)}")
+                FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton(onClick = chooseFile) { Text(if (source == null) "Choose the file" else "Choose the file again") }
+                    TextButton(onClick = chooseFolder) { Text("I use a cable") }
+                    if (source != null) TurnOffMacButton { confirmTurnOff = true }
                 }
             }
-            Step(3, "Compare the fingerprint", "Pair only if it matches the one your Mac printed.")
+            Step(3, "Compare the code", "Pair only if your Mac shows the same one.")
+            Text(
+                "The file holds percentages, reset times, your plan's name and your Mac's name. It isn't encrypted. " +
+                    "It never holds a password.",
+                Modifier.padding(top = 8.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             return@Page
         }
 
@@ -180,13 +197,14 @@ fun MacHelperScreen(viewModel: DemeterViewModel, onBack: () -> Unit) {
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Only pair if this fingerprint matches the one your Mac printed:",
+                        "Pair only if your Mac shows this same code:",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        p.fingerprint,
+                        // Two even lines are easier to compare.
+                        p.fingerprint.take(19) + "\n" + p.fingerprint.drop(20),
                         style = MaterialTheme.typography.titleMedium,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.SemiBold,
@@ -203,12 +221,20 @@ fun MacHelperScreen(viewModel: DemeterViewModel, onBack: () -> Unit) {
         }
 
         if (pairings.isEmpty() && proposal == null) {
-            StatusLine(ok = false, text = "Waiting for your Mac. Run setup, then come back here.")
+            if (!looked) {
+                Text("Looking for your Mac's numbers…", style = MaterialTheme.typography.bodyLarge)
+                return@Page
+            }
+            StatusLine(ok = false, warning = true, text = if (usesCable) {
+                "Nothing from your Mac here yet. Finish the setup on your Mac, then check again."
+            } else {
+                "No numbers from your Mac yet. Check that this phone is online and the setup on your Mac is finished, then check again."
+            })
             Spacer(Modifier.height(6.dp))
             TextButton(onClick = {
                 viewModel.runCaptureNow {
                     // Look for the pairing file before saying nothing came, so the line can't flash
-                    // (and be read aloud) just before the fingerprint card replaces it.
+                    // (and be read aloud) just before the code card replaces it.
                     scope.launch {
                         proposal = viewModel.loadBridgeProposal()
                         nothingYet = proposal == null
@@ -217,7 +243,7 @@ fun MacHelperScreen(viewModel: DemeterViewModel, onBack: () -> Unit) {
             }) { Text("Check again") }
             if (nothingYet) {
                 Text(
-                    "Nothing from your Mac yet. Is this phone connected to it with USB debugging allowed?",
+                    if (usesCable) "Still nothing. Is this phone connected to your Mac?" else "Still nothing. Check that you chose demeter-bridge.json.",
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
@@ -226,42 +252,47 @@ fun MacHelperScreen(viewModel: DemeterViewModel, onBack: () -> Unit) {
 
         pairings.forEach { pairing ->
             val issued = pairing.lastIssuedAtEpochSec?.let(Instant::ofEpochSecond)
-            // The Mac sends every 15 minutes, so an hour without a snapshot means something stopped.
-            val fresh = issued != null && Duration.between(issued, now) <= Duration.ofHours(1)
+            val quiet = BridgeInbox.quietLine(listOf(pairing), now)
             StatusLine(
-                ok = fresh,
-                warning = !fresh,
-                text = when {
-                    issued == null -> "Paired with ${pairing.name}. No numbers yet."
-                    fresh -> "${pairing.name}: last numbers ${TimeFormat.agoPhrase(issued, now)}"
-                    else -> "${pairing.name}: last numbers ${TimeFormat.agoPhrase(issued, now)}. Is your Mac awake and this phone connected?"
+                ok = quiet == null && issued != null,
+                warning = true,
+                text = quiet ?: if (issued == null) {
+                    "Paired with ${pairing.name}. No numbers yet."
+                } else {
+                    "On. ${pairing.name} sent its file ${TimeFormat.agoPhrase(issued, now)}"
                 },
             )
-            Text(
-                "Fingerprint ${BridgeProtocol.fingerprint(pairing.keyId)}",
-                style = MaterialTheme.typography.bodySmall,
-                fontFamily = FontFamily.Monospace,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (quiet != null) {
+                Text(
+                    if (usesCable) {
+                        "Check that your Mac is awake and connected to this phone."
+                    } else {
+                        "Check that your Mac is awake and online, and that its cloud app is running."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
             pairing.lastStatus?.let { status ->
                 if (status.startsWith(BridgeInbox.IGNORED)) {
                     val at = pairing.lastCheckedAtEpochSec?.let { " (${TimeFormat.agoPhrase(Instant.ofEpochSecond(it), now)})" }.orEmpty()
                     StatusLine(ok = false, warning = true, text = status + at)
-                } else {
-                    // Collector health from the last snapshot, as old as the line above says.
+                } else if (!status.split(" · ").all { it.endsWith(" OK") }) {
+                    // What a tool on the Mac couldn't do last time. Those that could show below, with their numbers.
                     Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             links.filter { it.bridgeId == pairing.bridgeId }.forEach { link ->
                 val account = accounts.firstOrNull { it.id == link.accountId }
-                val label = windows.firstOrNull { it.id == link.windowId }?.label ?: link.label
+                val window = windows.firstOrNull { it.id == link.windowId }
+                val label = window?.label ?: link.label
+                // When the Mac read it, which can be hours before the file came.
+                val read = window?.takeIf { it.source == SourceType.BRIDGE }?.let { "Read ${TimeFormat.agoPhrase(it.observedAt, now)}" } ?: "No newer number from your Mac"
                 val question = BridgeInbox.questionFor(link)
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "• $label → ${account?.nickname ?: "removed tool"}",
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.weight(1f),
-                    )
+                    Column(Modifier.weight(1f)) {
+                        Text("${account?.nickname ?: "Removed tool"} · $label", style = MaterialTheme.typography.bodyLarge)
+                        Text(read, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     if (question != null) {
                         // Several windows can each show "Change": say which one, as Undo does.
                         TextButton(
@@ -285,38 +316,8 @@ fun MacHelperScreen(viewModel: DemeterViewModel, onBack: () -> Unit) {
                     )
                 }
             }
-            TextButton(onClick = { confirmUnpair = pairing }) { Text("Unpair ${pairing.name}") }
-        }
-
-        if (pairings.isNotEmpty()) {
-            // Windows the user said not to track, listed with the linked ones so they can come back.
-            ignored.forEach { key ->
-                val label = BridgeInbox.questionFor(key, "")?.label ?: key
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "• $label → not tracked",
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(
-                        onClick = { viewModel.trackBridgeWindowAgain(key) },
-                        modifier = Modifier.semantics { contentDescription = "Track $label again" },
-                    ) { Text("Track it again") }
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = { viewModel.runCaptureNow { checkResult = it } }) { Text("Check now") }
-                TurnOffMacButton { confirmTurnOff = true }
-            }
-            checkResult?.let {
-                Text(
-                    it,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                )
-            }
-        } else {
-            TurnOffMacButton { confirmTurnOff = true }
+            // With one Mac, "Turn off" does the same.
+            if (pairings.size > 1) TextButton(onClick = { confirmUnpair = pairing }) { Text("Unpair ${pairing.name}") }
         }
 
         unlinked.forEach { q ->
@@ -334,6 +335,38 @@ fun MacHelperScreen(viewModel: DemeterViewModel, onBack: () -> Unit) {
                 ignoreDescription = "Don't track ${q.label}",
             )
         }
+
+        if (pairings.isNotEmpty()) {
+            // Windows the user said not to track, listed with the linked ones so they can come back.
+            ignored.forEach { key ->
+                val label = BridgeInbox.questionFor(key, "")?.label ?: key
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "$label · not tracked",
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        onClick = { viewModel.trackBridgeWindowAgain(key) },
+                        modifier = Modifier.semantics { contentDescription = "Track $label again" },
+                    ) { Text("Track it again") }
+                }
+            }
+            TextButton(onClick = { viewModel.runCaptureNow { checkResult = it } }) { Text("Check now") }
+            checkResult?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = chooseFile) { Text(if (usesCable) "Use a cloud file instead" else "Choose another file") }
+            if (usesCable) TextButton(onClick = chooseFolder) { Text("Choose another folder") }
+            TurnOffMacButton { confirmTurnOff = true }
+        }
+
         KeepRunning(context)
     }
 }

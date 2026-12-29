@@ -8,7 +8,7 @@ It covers ChatGPT, Claude, Gemini, Muse and Perplexity. Built per `Demeter_PRD_A
 
 - Onboarding with zero permission prompts; local-first (no account, no cloud).
 - Five tools, up to 3 accounts each.
-- Numbers come from screenshots (on-device OCR), typing, pasted text, or the Mac helper. If Demeter
+- Numbers come from screenshots (on-device OCR), typing, pasted text, or the person's Mac. If Demeter
   isn't sure, it asks before saving; everything can be corrected.
 - Append-only evidence history in Room; corrections never rewrite history.
 - Today: one red card with the tool to use next, the others as rows in the same order, each number

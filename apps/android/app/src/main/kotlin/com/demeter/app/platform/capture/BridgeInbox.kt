@@ -1,5 +1,8 @@
 package com.demeter.app.platform.capture
 
+import android.net.Uri
+import android.os.CancellationSignal
+import android.provider.DocumentsContract
 import com.demeter.app.DemeterApp
 import com.demeter.app.bridge.BridgeProtocol
 import com.demeter.app.bridge.BridgeWindow
@@ -11,6 +14,7 @@ import com.demeter.app.data.BridgeDao
 import com.demeter.app.data.BridgePairingEntity
 import com.demeter.app.data.BridgeWindowLinkEntity
 import com.demeter.app.data.InboxLedgerEntity
+import com.demeter.app.platform.TimeFormat
 import com.demeter.domain.model.CapacityState
 import com.demeter.domain.model.ConfirmationState
 import com.demeter.domain.model.MonitoredAccount
@@ -18,17 +22,20 @@ import com.demeter.domain.model.Provider
 import com.demeter.domain.model.SourceType
 import com.demeter.domain.model.UsageWindow
 import com.demeter.domain.model.WindowKind
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Duration
 import java.time.Instant
+import java.time.ZoneId
 import java.util.UUID
 import kotlin.math.roundToInt
 
 /**
- * Reads what a paired Mac bridge delivers into the granted bridge folder: a pairing proposal
- * (trusted only after the user compares fingerprints) and the latest signed snapshot. Each
+ * Reads what a paired Mac bridge delivers into the one file or the folder the user chose: a pairing
+ * proposal (trusted only after the user compares its code) and the latest signed snapshot. Each
  * accepted window becomes ordinary evidence (source "Your Mac") observed at the time the Mac
  * read it. Newer evidence of any kind — a manual entry, a screenshot — always wins.
  */
@@ -45,21 +52,25 @@ object BridgeInbox {
     /** Unchanged values are re-recorded at most this often, to keep evidence age honest. */
     private val REFRESH_UNCHANGED_AFTER: Duration = Duration.ofMinutes(30)
 
+    /** How long a pass waits for a cloud app, which may have to download the file first. */
+    private const val READ_LIMIT_MS = 15_000L
+
     data class Result(
         val windowsUpdated: Int = 0,
         val pairingWaiting: Boolean = false,
         val rejected: String? = null,
-        val grantLost: Boolean = false,
+        val unreadable: Boolean = false,
     ) {
         fun describe(): String? = when {
-            grantLost -> "Demeter can no longer read your Mac's folder"
+            unreadable -> "Demeter couldn't read your Mac's numbers. Check that this phone is online, then try again"
+            pairingWaiting -> "Compare your Mac's code first: open Settings, then Automatic updates"
             rejected != null -> "The last file from your Mac couldn't be used"
             windowsUpdated > 0 -> "$windowsUpdated limit${if (windowsUpdated == 1) "" else "s"} updated from your Mac"
             else -> null
         }
     }
 
-    /** A window the Mac [bridgeId] reported that Demeter couldn't link on its own; the Mac helper page asks. */
+    /** A window the Mac [bridgeId] reported that Demeter couldn't link on its own; the Automatic updates page asks. */
     data class Unlinked(
         val windowKey: String,
         val provider: Provider,
@@ -74,19 +85,56 @@ object BridgeInbox {
      */
     data class LinkTarget(val accountId: String?, val windowId: String?, val description: String)
 
-    /** A pairing file in the folder whose key is not pinned yet — waiting for the fingerprint check. */
-    suspend fun pendingProposal(app: DemeterApp, settings: CaptureSettings): PairingProposal? {
-        val tree = settings.bridgeTree ?: return null
-        return proposalIn(app, FolderGrants.list(app, tree) ?: return null)
+    /** What the Mac left for this phone: its latest snapshot, not judged yet, and the pairing it offers. */
+    private class Delivery(val snapshot: String?, val pairing: PairingProposal?)
+
+    /** Null when nothing could be read, or a cloud app didn't answer in time. */
+    private suspend fun fetch(app: DemeterApp, source: Uri): Delivery? {
+        val signal = CancellationSignal()
+        return try {
+            // A call into another app can't be interrupted, only left behind: hence not a child of this wait.
+            withTimeoutOrNull(READ_LIMIT_MS) { app.appScope.async { read(app, source, signal) }.await() }
+        } finally {
+            signal.cancel()
+        }
     }
 
-    private suspend fun proposalIn(app: DemeterApp, children: List<FolderGrants.Child>): PairingProposal? {
-        val file = children.firstOrNull { it.name == BridgeProtocol.PAIRING_FILE } ?: return null
-        val proposal = FolderGrants.readText(app, file.uri)?.let { BridgeProtocol.parsePairing(it).getOrNull() } ?: return null
-        val pinned = app.container.db.bridgeDao().pairingsOnce()
-        // One key, one pairing: the same key under another bridge id (a copied pairing file)
-        // would show the very fingerprint the user already trusts, so it is never offered.
-        return proposal.takeIf { p -> pinned.none { it.keyId == p.keyId } }
+    private fun read(app: DemeterApp, source: Uri, signal: CancellationSignal): Delivery? {
+        if (!DocumentsContract.isTreeUri(source)) {
+            // Only a hint, for a cloud app that keeps an older copy.
+            runCatching { app.contentResolver.refresh(source, null, signal) }
+            return FolderGrants.readText(app, source, signal)?.let { Delivery(it, BridgeProtocol.pairingIn(it)) }
+        }
+        val children = FolderGrants.list(app, source) ?: return null
+        fun text(name: String) = children.firstOrNull { it.name == name }?.let { FolderGrants.readText(app, it.uri, signal) }
+        val snapshot = text(BridgeProtocol.SNAPSHOT_FILE)
+        // The pairing file goes first: after the Mac is set up again, it is newer than the snapshot.
+        val pairing = text(BridgeProtocol.PAIRING_FILE)?.let { BridgeProtocol.parsePairing(it).getOrNull() }
+            ?: snapshot?.let(BridgeProtocol::pairingIn)
+        return Delivery(snapshot, pairing)
+    }
+
+    /** A pairing whose key is not pinned yet — waiting for the person to compare the code. */
+    suspend fun pendingProposal(app: DemeterApp, settings: CaptureSettings): PairingProposal? {
+        val pairing = fetch(app, settings.bridgeUri ?: return null)?.pairing
+        return pairing?.takeIf { isNew(it, app.container.db.bridgeDao().pairingsOnce()) }
+    }
+
+    /**
+     * One key, one pairing: the same key under another bridge id (a copied pairing file) would
+     * show the very code the user already trusts, so it is never offered.
+     */
+    fun isNew(proposal: PairingProposal, pairings: List<BridgePairingEntity>): Boolean = pairings.none { it.keyId == proposal.keyId }
+
+    /** Whether [json] is the genuine snapshot accepted last, met again: nothing new, and nothing wrong. */
+    fun isLastAccepted(json: String, pinned: List<PinnedBridge>, now: Instant): Boolean =
+        BridgeProtocol.open(json, pinned.map { it.copy(lastSeq = it.lastSeq - 1) }, now) is OpenResult.Accepted
+
+    /** Says so once no paired Mac has made a new file for over 24 hours: it may just be asleep before that. */
+    fun quietLine(pairings: List<BridgePairingEntity>, now: Instant, zone: ZoneId = ZoneId.systemDefault()): String? {
+        val last = Instant.ofEpochSecond(pairings.maxOfOrNull { it.lastIssuedAtEpochSec ?: it.pairedAtEpochSec } ?: return null)
+        if (Duration.between(last, now) <= Duration.ofHours(24)) return null
+        return "No new numbers from your Mac since ${TimeFormat.pastDay(last, now, zone)}."
     }
 
     suspend fun confirmPairing(app: DemeterApp, proposal: PairingProposal) {
@@ -110,7 +158,7 @@ object BridgeInbox {
         app.container.db.inboxDao().clearLedger(SOURCE)
         app.container.repository.logEvent(
             null, null, "bridge_paired",
-            "Paired with ${proposal.name} (fingerprint ${proposal.fingerprint}).",
+            "Paired with ${proposal.name} (code ${proposal.fingerprint}).",
         )
     }
 
@@ -215,42 +263,32 @@ object BridgeInbox {
         current == seen && offered.any { it.accountId == target.accountId && it.windowId == target.windowId }
 
     suspend fun scan(app: DemeterApp, settings: CaptureSettings): Result {
-        val tree = settings.bridgeTree ?: return Result()
-        if (!FolderGrants.isGranted(app, tree)) return Result(grantLost = true)
-        val children = FolderGrants.list(app, tree) ?: return Result(grantLost = true)
+        val source = settings.bridgeUri ?: return Result()
+        if (!FolderGrants.isGranted(app, source)) return Result(unreadable = true)
+        val delivery = fetch(app, source) ?: return Result(unreadable = true)
         val dao = app.container.db.bridgeDao()
         val inbox = app.container.db.inboxDao()
         val pairings = dao.pairingsOnce()
-        val pairingWaiting = proposalIn(app, children) != null
-
-        val snapshotFile = children.firstOrNull { it.name == BridgeProtocol.SNAPSHOT_FILE }
-            ?: return Result(pairingWaiting = pairingWaiting)
-        // Until the user has compared fingerprints there is no key to trust, and snapshots
+        // Until the user has compared the code there is no key to trust, and snapshots
         // signed by the new key would only produce rejection noise.
-        if (pairings.isEmpty() || pairingWaiting) return Result(pairingWaiting = pairingWaiting)
-        val ledgerKey = ScreenshotInbox.ledgerKey(snapshotFile.documentId)
-        // The same file bytes were already judged: re-opening them would only log a "replay".
-        if (ScreenshotInbox.ledgerEntry(app.container.db, SOURCE, snapshotFile.documentId)?.lastModifiedEpochMs == snapshotFile.lastModifiedMs) {
-            return Result(pairingWaiting = pairingWaiting)
-        }
-        val json = FolderGrants.readText(app, snapshotFile.uri) ?: return Result(pairingWaiting = pairingWaiting)
+        if (delivery.pairing?.let { isNew(it, pairings) } == true) return Result(pairingWaiting = true)
+        val json = delivery.snapshot
+        if (json == null || pairings.isEmpty()) return Result()
+        // The ledger holds the content refused last, so the same refusal is reported only once.
+        // Content, not the modified time: a cloud app may change that, or never set it.
+        val contentKey = ScreenshotInbox.ledgerKey(json)
+        if (inbox.ledgerEntry(SOURCE, contentKey) != null) return Result()
         val now = Instant.now()
-        fun ledger(outcome: String) = InboxLedgerEntity(
-            source = SOURCE,
-            documentId = ledgerKey,
-            lastModifiedEpochMs = snapshotFile.lastModifiedMs,
-            processedAtEpochSec = now.epochSecond,
-            outcome = outcome,
-            importId = null,
-        )
 
         val pinned = pairings.map { PinnedBridge(it.bridgeId, it.keyId, it.publicKeyB64, it.lastSeq) }
         return when (val opened = BridgeProtocol.open(json, pinned, now)) {
             is OpenResult.Rejected -> {
-                inbox.upsertLedger(ledger("REJECTED"))
+                if (isLastAccepted(json, pinned, now)) return Result()
+                inbox.clearLedger(SOURCE)
+                inbox.upsertLedger(InboxLedgerEntity(SOURCE, contentKey, 0, now.epochSecond, "REJECTED", importId = null))
                 dao.recordRejected(now.epochSecond, IGNORED + opened.reason)
                 app.container.repository.logEvent(null, null, "bridge_rejected", "A file from your Mac was ignored: ${opened.reason}")
-                Result(pairingWaiting = pairingWaiting, rejected = opened.reason)
+                Result(rejected = opened.reason)
             }
             is OpenResult.Accepted -> {
                 val snapshot = opened.snapshot
@@ -271,7 +309,7 @@ object BridgeInbox {
                 for (w in snapshot.windows) {
                     if (skipped(w, ignored, now)) continue
                     val ambiguous = perKind.getValue(w.provider to kindFor(w.windowMinutes)) > 1
-                    when (val outcome = applyWindow(app, pairing, w, now, ambiguous)) {
+                    when (val outcome = applyWindow(app, pairing, w, readAt(w.observedAt, snapshot.issuedAt, now), ambiguous)) {
                         is WindowOutcome.Written -> updated++
                         is WindowOutcome.NeedsLink -> unlinked += outcome.unlinked
                         WindowOutcome.Skipped -> Unit
@@ -288,10 +326,19 @@ object BridgeInbox {
                     status = collectorStatus(snapshot.collectors),
                 )
                 settings.bridgeUnlinkedJson = encodeUnlinked(unlinked)
-                inbox.upsertLedger(ledger("ACCEPTED"))
-                Result(windowsUpdated = updated, pairingWaiting = pairingWaiting)
+                inbox.clearLedger(SOURCE)
+                Result(windowsUpdated = updated)
             }
         }
+    }
+
+    /**
+     * When the Mac read a number, by this phone's clock. A file from the future shows how far the
+     * Mac's clock runs ahead; undated, an old reading sent again would beat a newer one made here.
+     */
+    fun readAt(observedAt: Instant, issuedAt: Instant, now: Instant): Instant {
+        val ahead = Duration.between(now, issuedAt).coerceAtLeast(Duration.ZERO)
+        return minOf(observedAt - ahead, now)
     }
 
     private sealed interface WindowOutcome {
@@ -304,11 +351,9 @@ object BridgeInbox {
         app: DemeterApp,
         pairing: BridgePairingEntity,
         w: BridgeWindow,
-        now: Instant,
+        observedAt: Instant,
         ambiguous: Boolean,
     ): WindowOutcome {
-        // A Mac clock running ahead must not date evidence in the future.
-        val observedAt = minOf(w.observedAt, now)
         val dao = app.container.db.bridgeDao()
         val repo = app.container.repository
         val kind = kindFor(w.windowMinutes)
@@ -402,8 +447,8 @@ object BridgeInbox {
 
     /**
      * Where a bridge window goes without asking, or null when the user should choose. Only when
-     * the provider has one account and that account has no window of this length (a new one is
-     * made) or exactly one that no other bridge window feeds. [ambiguous]: the snapshot holds
+     * the provider has one account and that account has no window of this length but those other
+     * bridge windows feed (a new one is made), or exactly one. [ambiguous]: the snapshot holds
      * another window of the same provider and length, so either could be the one meant.
      */
     fun autoTarget(
@@ -429,10 +474,12 @@ object BridgeInbox {
         if (isAntigravity(question.windowKey)) {
             return LinkTarget(account.id, null, "a new limit on ${account.nickname}")
         }
+        // None here it could be: nothing to ask, whatever else the Mac reports.
+        if (sameKind.all { it.id in fedByOthers }) return LinkTarget(account.id, null, "a new limit on ${account.nickname}")
         if (ambiguous) return null
-        if (sameKind.isEmpty()) return LinkTarget(account.id, null, "a new limit on ${account.nickname}")
-        val only = sameKind.singleOrNull() ?: return null
-        return if (only.id in fedByOthers) null else on(only)
+        // "Custom" is every unusual length: a 24-hour limit is not the 3-hour one.
+        val only = sameKind.singleOrNull()?.takeIf { it.kind != WindowKind.CUSTOM } ?: return null
+        return on(only)
     }
 
     private fun isAntigravity(windowKey: String) = windowKey.split('/').getOrNull(1) == ANTIGRAVITY

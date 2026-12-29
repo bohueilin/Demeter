@@ -83,6 +83,49 @@ class NotificationHelperTest {
     }
 
     @Test
+    fun `a notice held by quiet hours leaves out a number from a session that has ended too`() {
+        val utc = ZoneId.of("UTC")
+        val announced = Instant.parse("2026-12-01T23:00:00Z")
+        val session = UsageWindow(
+            "w", "a", "Current session", WindowKind.SESSION, CapacityState.Known(90), resetAt = Instant.parse("2026-12-02T04:10:00Z"),
+            windowDuration = null, observedAt = Instant.parse("2026-12-01T23:15:00Z"),
+            source = SourceType.SCREENSHOT, confirmation = ConfirmationState.UNREVIEWED,
+        )
+        fun body(at: String) = NotificationHelper.reminderText(
+            "Claude", session, DeliveryDecision.Deliver(ReminderIntent.RESET_HAPPENED, session.observedAt, null), announced,
+            ResetCadence.UNKNOWN.copy(kind = CadenceKind.STARTS_ON_USE), Instant.parse(at), utc,
+        ).second
+        assertEquals("90% left, checked 4h 45m ago.", body("2026-12-02T04:00:00Z"))
+        assertEquals("A new period starts when you next use it.", body("2026-12-02T07:00:00Z"))
+    }
+
+    @Test
+    fun `a full reset expires, it does not reset`() {
+        val utc = ZoneId.of("UTC")
+        val jan6 = Instant.parse("2027-01-06T00:00:00Z")
+        val extra = UsageWindow(
+            "w", "a", "Full reset · Jan 6", WindowKind.CUSTOM, CapacityState.UnknownLimit(), jan6, null,
+            observedAt = now, source = SourceType.SCREENSHOT, confirmation = ConfirmationState.UNREVIEWED, resetTimeShown = false,
+        )
+        fun text(intent: ReminderIntent, left: Int?, at: String) = NotificationHelper.reminderText(
+            "ChatGPT", extra, DeliveryDecision.Deliver(intent, now, left), jan6, ResetCadence.UNKNOWN, Instant.parse(at), utc,
+        )
+        assertEquals(
+            "ChatGPT (Full reset · Jan 6) expires tomorrow" to "Take a screenshot of its usage page to see what is left.",
+            text(ReminderIntent.CHECK_USAGE, null, "2027-01-05T09:00:00Z"),
+        )
+        assertEquals(
+            "ChatGPT (Full reset · Jan 6) has expired" to "Take a screenshot of its usage page to see what you have now.",
+            text(ReminderIntent.RESET_HAPPENED, null, "2027-01-07T09:00:00Z"),
+        )
+        // Someone may have typed an amount for it.
+        assertEquals(
+            "ChatGPT: 40% left · expires tomorrow" to "Full reset · Jan 6, checked 35 days ago. Use it before it expires.",
+            text(ReminderIntent.ALLOWANCE, 40, "2027-01-05T09:00:00Z"),
+        )
+    }
+
+    @Test
     fun `a newer reminder retires only its own window's older notices`() {
         val reset = Instant.parse("2026-12-05T09:00:00Z")
         val keep = ReminderPolicy.logicalId("acc-1", "win-1", reset, 24 * 60)

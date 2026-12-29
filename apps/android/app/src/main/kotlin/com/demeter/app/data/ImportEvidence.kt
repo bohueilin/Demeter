@@ -1,6 +1,7 @@
 package com.demeter.app.data
 
 import com.demeter.domain.model.CapacityState
+import com.demeter.domain.model.SourceType
 import com.demeter.domain.model.UsageWindow
 import java.time.Instant
 
@@ -30,6 +31,29 @@ internal object ImportEvidence {
         existing.observedAt.epochSecond == observedAt.epochSecond &&
             existing.capacity == capacity &&
             existing.resetAt?.epochSecond == resetAt?.epochSecond
+
+    // How the pages name a tool's main limit. "Fable only" or "Antigravity weekly" is another limit.
+    internal val MAIN_NAME = Regex(
+        """(?:weekly|monthly|5[\s-]?hours?) (?:usage )?limit|codex weekly|current (?:session|usage)|all models""", RegexOption.IGNORE_CASE,
+    )
+
+    /**
+     * The limit in [existing] that [parsed], one of the limits on [page], is a new number for: the
+     * one with its label, or else the one the person typed in without a name. That "Weekly limit"
+     * is the page's "Weekly usage limit" or "All models": the tool's only limit of that kind, still
+     * under its usual name. Null when the page leaves a choice.
+     */
+    fun match(
+        parsed: UsageScreenParser.ParsedWindow,
+        page: List<UsageScreenParser.ParsedWindow>,
+        existing: List<UsageWindow>,
+    ): UsageWindow? {
+        existing.firstOrNull { it.label.equals(parsed.label, ignoreCase = true) }?.let { return it }
+        val main = page.filter { it.kind == parsed.kind && MAIN_NAME.matches(it.label) }
+        val own = existing.singleOrNull { it.kind == parsed.kind } ?: return null
+        val isUnnamed = own.source != SourceType.SCREENSHOT && own.label == own.kind.usualName
+        return own.takeIf { isUnnamed && main.singleOrNull() == parsed }
+    }
 
     /**
      * The row to append so the window no longer shows the reading in [importedRowId], or null to

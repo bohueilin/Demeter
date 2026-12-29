@@ -111,6 +111,7 @@ class ReconcilerTest {
         override suspend fun scheduledByRequestCode(requestCode: Long): ScheduledReminderEntity? = error("unused")
         override suspend fun retimeScheduled(requestCode: Long, triggerAt: Long, shiftedFrom: Long?) = error("unused")
         override fun scheduledForAccount(accountId: String): Flow<List<ScheduledReminderEntity>> = error("unused")
+        override suspend fun deleteScheduledForAccount(accountId: String) = error("unused")
         override suspend fun insertEvent(event: ReminderEventEntity) = error("unused")
         override suspend fun deleteEventsForAccount(accountId: String) = error("unused")
         override fun events(): Flow<List<ReminderEventEntity>> = error("unused")

@@ -14,6 +14,7 @@ import com.demeter.domain.model.UsageWindow
 import com.demeter.domain.model.WindowKind
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -184,6 +185,36 @@ class BridgeProtocolTest {
         assertEquals(paired.getString("fingerprint"), proposal.fingerprint)
     }
 
+    /** The one file a cloud folder holds: the signed snapshot with the pairing beside it, unsigned. */
+    private val cloudFile = envelope("with_pairing")
+
+    @Test
+    fun oneFileIsEnoughToPairAndToUpdate() {
+        val offered = BridgeProtocol.pairingIn(cloudFile)!!
+        assertEquals(paired.getString("fingerprint"), offered.fingerprint)
+        assertEquals(paired.getString("name"), offered.name)
+        assertEquals(412L, accepted(BridgeProtocol.open(cloudFile, listOf(pin()), issuedAt)).seq)
+    }
+
+    @Test
+    fun thePairingInTheFileEarnsNoTrust() {
+        assertRejected("unknown_key", BridgeProtocol.open(cloudFile, emptyList(), issuedAt))
+        val mismatched = JSONObject(cloudFile).put("pairing", JSONObject(vectors.getString("pairing_key_id_mismatch"))).toString()
+        assertNull(BridgeProtocol.pairingIn(mismatched))
+        assertNull(BridgeProtocol.pairingIn(envelope("valid")))
+        assertNull(BridgeProtocol.pairingIn("half a fi"))
+    }
+
+    @Test
+    fun onlyTheFileAcceptedLastIsKnownAgain() {
+        fun again(json: String, lastSeq: Long) = BridgeInbox.isLastAccepted(json, listOf(pin(lastSeq)), issuedAt)
+        assertTrue(again(cloudFile, lastSeq = 412))
+        // The same snapshot from the old folder, without the pairing beside it.
+        assertTrue(again(envelope("valid"), lastSeq = 412))
+        assertFalse("an older file", again(cloudFile, lastSeq = 413))
+        assertFalse("a forged one", again(envelope("tampered"), lastSeq = 412))
+    }
+
     @Test
     fun rejectsPairingWhoseKeyIdDoesNotMatchItsKey() {
         val result = BridgeProtocol.parsePairing(vectors.getString("pairing_key_id_mismatch"))
@@ -250,13 +281,17 @@ class BridgeLinkingTest {
         // Two accounts, or two weekly windows: ask.
         assertNull(BridgeInbox.autoTarget(fable, false, listOf(work, home), listOf(weekly), emptyList()))
         assertNull(BridgeInbox.autoTarget(fable, false, listOf(work), listOf(weekly, window("w2", work)), emptyList()))
+        // Unusual lengths have nothing in common but being unusual.
+        val daily = BridgeInbox.Unlinked("OPENAI/codex/codex/1440", Provider.OPENAI, "Codex 24-hour", 1440, "mac-1")
+        val threeHours = window("w3", chatgpt, WindowKind.CUSTOM, "GPT-5 messages (3-hour)")
+        assertNull(BridgeInbox.autoTarget(daily, false, listOf(chatgpt), listOf(threeHours), emptyList()))
     }
 
     @Test
     fun aWindowAnotherBridgeWindowFeedsIsNeverTakenAutomatically() {
         val weekly = window("w1", work)
         val allModels = fedBy("ANTHROPIC/claude/weekly/10080", "w1")
-        assertNull(BridgeInbox.autoTarget(fable, false, listOf(work), listOf(weekly), listOf(allModels)))
+        assertEquals(BridgeInbox.LinkTarget("work", null, "a new limit on Work"), BridgeInbox.autoTarget(fable, true, listOf(work), listOf(weekly), listOf(allModels)))
         // Its own earlier link does not count against it.
         val own = fedBy(fable.windowKey, "w1")
         assertEquals("w1", BridgeInbox.autoTarget(fable, false, listOf(work), listOf(weekly), listOf(own))?.windowId)
@@ -266,7 +301,8 @@ class BridgeLinkingTest {
     fun twoWindowsOfOneLengthInASnapshotAreAsked() {
         // Claude reports an all-models week and a Fable week: either could pass for the account's weekly window.
         assertNull(BridgeInbox.autoTarget(fable, true, listOf(work), listOf(window("w1", work)), emptyList()))
-        assertNull(BridgeInbox.autoTarget(fable, true, listOf(work), emptyList(), emptyList()))
+        // With none there yet, each gets its own.
+        assertEquals("work" to null, BridgeInbox.autoTarget(fable, true, listOf(work), emptyList(), emptyList())?.let { it.accountId to it.windowId })
     }
 
     @Test

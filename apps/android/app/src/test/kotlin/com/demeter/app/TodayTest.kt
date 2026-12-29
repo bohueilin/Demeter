@@ -5,9 +5,11 @@ import com.demeter.app.ui.screens.leadWindow
 import com.demeter.app.ui.screens.nextToUse
 import com.demeter.app.ui.screens.nothingToRush
 import com.demeter.app.ui.screens.quickLeads
+import com.demeter.domain.model.CadenceBasis
 import com.demeter.domain.model.CapacityState
 import com.demeter.domain.model.ConfirmationState
 import com.demeter.domain.model.MonitoredAccount
+import com.demeter.domain.model.Projection
 import com.demeter.domain.model.Provider
 import com.demeter.domain.model.SourceType
 import com.demeter.domain.model.UsageWindow
@@ -68,7 +70,7 @@ class TodayTest {
         )
         // A used-up 5-hour limit blocks Claude sooner than its weekly limit resets.
         assertEquals(
-            "Everything is used up" to "Claude is back first: in 2h.",
+            "Nothing to suggest" to "Claude is back first: in 2h.",
             calm(
                 limit(claude, 60, Duration.ofDays(3)), limit(claude, 0, Duration.ofHours(2), WindowKind.SESSION),
                 limit(gemini, 0, Duration.ofDays(1)),
@@ -78,7 +80,14 @@ class TodayTest {
             "Nothing to rush" to "Next reset: Gemini, Sun, in 5 days.",
             calm(limit(claude, 4, Duration.ofDays(6)), limit(gemini, 3, Duration.ofDays(5))),
         )
-        assertEquals("Nothing to rush" to "No reset is coming up.", calm(limit(claude, 50, resetsIn = null)))
+        assertEquals(
+            "Add a reset time" to "Then Demeter can tell you which tool to use next.",
+            calm(limit(claude, 50, resetsIn = null)),
+        )
+        // Only Perplexity: it is never suggested, however much would be lost.
+        val alone = mapOf(perplexity.id to listOf(limit(perplexity, 91, Duration.ofHours(18))))
+        assertEquals("Next reset: Perplexity" to "It resets in 18h.", nothingToRush(listOf(perplexity), alone, now, utc))
+        assertEquals("Then Demeter can show what's left and when it resets.", nothingToRush(listOf(perplexity), emptyMap(), now, utc).second)
     }
 
     @Test
@@ -87,6 +96,45 @@ class TodayTest {
         val claudeUsedUp = limit(claude, 0, Duration.ofDays(3))
         assertEquals(tryGemini, calm(claudeUsedUp))
         assertEquals(tryGemini, calm(claudeUsedUp, limit(gemini, 40, Duration.ofHours(-1))))
+    }
+
+    @Test
+    fun `not everything is used up while Perplexity has something left`() {
+        val claudeUsedUp = limit(claude, 0, Duration.ofDays(3))
+        val geminiUsedUp = limit(gemini, 0, Duration.ofDays(4))
+        val perplexityLeft = limit(perplexity, 95, Duration.ofDays(9), WindowKind.MONTHLY)
+        val nothing = "Nothing to suggest" to "Claude is back first: Fri, in 3 days."
+        assertEquals(nothing, calm(claudeUsedUp, geminiUsedUp, perplexityLeft))
+        assertEquals(
+            "Try Gemini" to "There is nothing else to suggest. Add Gemini's number to see what's left.",
+            calm(claudeUsedUp, perplexityLeft),
+        )
+        assertEquals(
+            "Nothing to suggest" to "Demeter doesn't know yet when the next tool comes back.",
+            calm(claudeUsedUp.copy(resetAt = null), geminiUsedUp.copy(resetAt = null), perplexityLeft),
+        )
+        // Used up, or reset since: nothing is left there either.
+        val everything = "Everything is used up" to "Claude is back first: Fri, in 3 days."
+        assertEquals(everything, calm(claudeUsedUp, geminiUsedUp, limit(perplexity, 0, Duration.ofDays(9), WindowKind.MONTHLY)))
+        assertEquals(everything, calm(claudeUsedUp, geminiUsedUp, limit(perplexity, 95, Duration.ofDays(-1), WindowKind.MONTHLY)))
+        // Waiting for its short limit it still shows 95% left, so "used up" would be untrue.
+        assertEquals(
+            nothing,
+            calm(claudeUsedUp, geminiUsedUp, perplexityLeft, limit(perplexity, 0, Duration.ofHours(2), WindowKind.SESSION)),
+        )
+    }
+
+    @Test
+    fun `a tool waiting for its five-hour limit is never the one to try`() {
+        // Its weekly limit has reset and was rolled forward, so only the 5-hour one is known.
+        val rolledForward = limit(claude, 0, Duration.ofDays(6)).copy(
+            capacity = CapacityState.UnknownLimit(), projection = Projection(now.minusSeconds(1200), 1, CadenceBasis.VENDOR_DOCUMENTED),
+        )
+        val session = limit(claude, 0, Duration.ofHours(2), WindowKind.SESSION)
+        assertEquals(
+            "Everything is used up" to "Claude is back first: in 2h.",
+            calm(rolledForward, session, limit(gemini, 0, Duration.ofDays(3))),
+        )
     }
 
     @Test
@@ -107,6 +155,22 @@ class TodayTest {
         val once = limit(gemini, 100, Duration.ofDays(9), WindowKind.CUSTOM)
         assertEquals(hasReset, leadWindow(listOf(hasReset, once), now, utc))
         assertEquals(once, leadWindow(listOf(once), now, utc))
+    }
+
+    @Test
+    fun `the main limit leads, however new another one is`() {
+        val side = limit(claude, 90, Duration.ofDays(3)).copy(id = "side")
+        for ((main, other) in listOf("Weekly limit" to "Fable only", "Codex weekly" to "Codex weekly (codex_other)")) {
+            val own = side.copy(id = "main", label = main, observedAt = now.minus(Duration.ofDays(1)))
+            assertEquals("main", leadWindow(listOf(side.copy(label = other), own), now, utc)?.id)
+        }
+    }
+
+    @Test
+    fun `between two limits of one kind the newest number leads`() {
+        val old = limit(claude, 80, Duration.ofDays(3)).copy(id = "old", observedAt = now.minus(Duration.ofDays(1)))
+        val new = limit(claude, 12, Duration.ofDays(3)).copy(id = "new", label = "Weekly usage limit")
+        assertEquals("new", leadWindow(listOf(old, new), now, utc)?.id)
     }
 
     @Test

@@ -55,6 +55,7 @@ fun UpdateScreen(
     onSaved: () -> Unit,
     onReview: () -> Unit,
     onTypeIn: (accountId: String, windowId: String?) -> Unit,
+    onOpenAutomatic: () -> Unit,
 ) {
     val context = LocalContext.current
     val accounts by viewModel.repo.accounts().collectAsStateWithLifecycle(initialValue = emptyList())
@@ -90,19 +91,23 @@ fun UpdateScreen(
                 Row(Modifier.padding(top = 8.dp).heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
                     ProviderBadge(tool.provider, diameter = 36.dp)
                     Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
+                    val open: @Composable () -> Unit = {
+                        FilledTonalButton(
+                            onClick = {
+                                opened = opened + tool.provider
+                                ProviderLinks.openUsage(context, tool.provider)
+                            },
+                            modifier = Modifier.semantics { contentDescription = "Open ${tool.provider.displayLabel}'s usage page" },
+                        ) { Text(if (tool.provider in opened) "Open again" else "Open") }
+                    }
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
                         Text(tool.provider.displayLabel, style = MaterialTheme.typography.bodyLarge)
                         usagePageHint(tool.provider)?.let {
                             Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                        if (isLargeText()) open()
                     }
-                    FilledTonalButton(
-                        onClick = {
-                            opened = opened + tool.provider
-                            ProviderLinks.openUsage(context, tool.provider)
-                        },
-                        modifier = Modifier.semantics { contentDescription = "Open ${tool.provider.displayLabel}'s usage page" },
-                    ) { Text(if (tool.provider in opened) "Open again" else "Open") }
+                    if (!isLargeText()) open()
                 }
             }
         }
@@ -144,8 +149,15 @@ fun UpdateScreen(
                 }
             }
         }
+        // Offered once the steps are familiar, and only for tools a Mac can ask.
+        if (states != null && !firstTime && viewModel.capture.bridgeUri == null && tools.any { it.provider in MAC_TOOLS }) {
+            Text("Have a Mac? It can send some of these numbers by itself.", Modifier.padding(top = 16.dp), style = MaterialTheme.typography.bodyMedium)
+            TextButton(onOpenAutomatic, FlushLeft) { Text("Set up automatic updates") }
+        }
     }
 }
+
+private val MAC_TOOLS = setOf(Provider.OPENAI, Provider.ANTHROPIC, Provider.GOOGLE)
 
 /** Where to look, for the tools whose page isn't obvious once opened. */
 private fun usagePageHint(provider: Provider): String? = when (provider) {

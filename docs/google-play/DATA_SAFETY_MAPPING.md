@@ -39,8 +39,8 @@ exactly the case the on-device exemption was written for.
 | Claim | Evidence to verify at release time |
 |---|---|
 | No network transmission is possible | `INTERNET` permission absent from the merged release manifest (it is being removed for v1); no `usesCleartextTraffic`, no network-security-config needed |
-| No network code paths | No HTTP client (OkHttp/Retrofit/Ktor), no Firebase, no Play Services SDKs in the dependency graph; grep release APK/AAB for socket/HTTP symbols |
-| No third-party data-collecting SDKs | Dependency inventory is AndroidX only (Compose, Room, WorkManager/AlarmManager, Lifecycle); zero analytics, crash-reporting, or ads SDKs (hard product rule) |
+| No network use | Demeter's own code has no HTTP client (OkHttp/Retrofit/Ktor) and opens no connection. The dependency graph is AndroidX plus Google ML Kit's bundled text recognition, which brings Play Services base libraries, firebase-components and datatransport. None can send anything without `INTERNET` |
+| No third-party data-collecting SDKs | Dependency inventory is AndroidX (Compose, Room, Lifecycle, Navigation) and ML Kit, as above; no analytics, crash-reporting, or ads SDKs (hard product rule) |
 | No accounts or identity | No sign-in of any kind; app never asks for provider passwords or API keys (hard product rule) |
 | Data cannot leak via backup | `android:allowBackup="false"` plus `dataExtractionRules` excluding app data (backups disabled) |
 | Manifest stays clean | Release CI fails if an unapproved dangerous/special permission appears after manifest merging (PRD §22.2) |
@@ -71,11 +71,12 @@ and for the privacy policy):
 - **Data encrypted in transit:** **Not applicable — there is no transit.** The app performs no
   network transmission whatsoever (no `INTERNET` permission).
 - **Data deletion path:**
-  1. **In-app:** Settings → delete all data (wipes the local Room database and preferences).
+  1. **In-app:** Settings → delete all data (wipes the local Room database and the user's settings).
      Per-account deletion also removes that account's data and history.
   2. **Uninstall:** removes the app's entire sandbox. Because backups are disabled
-     (`allowBackup="false"` + data-extraction rules), no copy survives in Google or device
-     backups — uninstall is genuinely complete deletion.
+     (`allowBackup="false"` + data-extraction rules), no copy of the app's data survives in
+     Google or device backups. If the user set up automatic updates, the file their own Mac wrote stays
+     in their cloud folder until they delete it there.
 
 ## 3. Account creation and deletion requirement
 
@@ -101,7 +102,7 @@ answer, and the account-deletion URL requirement must all be redone before that 
   local-only, no accounts, no analytics, no ads, notifications optional
   (see `STORE_LISTING.md`).
 - Permissions declared must match: `POST_NOTIFICATIONS` (requested contextually when the user
-  enables reminders) and `RECEIVE_BOOT_COMPLETED` (reschedule reminders after reboot). Neither
+  sets a reminder or turns on *Read new screenshots*) and `RECEIVE_BOOT_COMPLETED` (reschedule reminders after reboot). Neither
   involves data collection. No exact-alarm permission in v1 (PRD §22.2).
 
 ---
@@ -169,3 +170,10 @@ Screenshot Inbox is now *Read new screenshots*, Mac bridge is *Mac helper*, and 
 numbers*. **No Data safety answer changes.** Export and Email hand the numbers to an app the person
 picks, and only when they press the button; Play does not count a transfer the user starts, and
 expects, as sharing.
+
+## Update: automatic updates from a cloud folder
+
+*Mac helper* is now *Automatic updates*. **No Data safety answer changes.** The user's own Mac writes one
+signed, unencrypted file to the user's own cloud folder, and the cloud app brings it to the phone. Demeter
+gets read access to that one file through Android's picker, only reads it, and sends nothing. The merged
+manifest still has no `INTERNET` and no `ACCESS_NETWORK_STATE`.

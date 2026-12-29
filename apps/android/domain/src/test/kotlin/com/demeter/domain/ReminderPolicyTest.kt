@@ -426,15 +426,16 @@ class ReminderPolicyTest {
     @Test
     fun `a date-only reset is announced in the morning, once its day is over`() {
         val triggers = ReminderPolicy.desiredTriggers(rule(leads = defaultLeads), museWeekly(), ResetCadence.UNKNOWN, Instant.parse("2026-10-28T19:00:00Z"), la)
-        val morning = Duration.ofHours(9)
-        assertEquals(listOf(oct31.minus(Duration.ofDays(1)).plus(morning), endOfOct31.plus(morning)), triggers.map { it.triggerAt })
+        // Nine o'clock on Oct 30 (PDT), and on Nov 1 after the clocks went back (PST).
+        val afterReset = Instant.parse("2026-11-01T17:00:00Z")
+        assertEquals(listOf(Instant.parse("2026-10-30T16:00:00Z"), afterReset), triggers.map { it.triggerAt })
         assertTrue(triggers.all { it.resetAt == oct31 })
         // Reconciling during Oct 31, or in the night after it, keeps the notice for the morning.
         val during = ReminderPolicy.desiredTriggers(rule(leads = defaultLeads), museWeekly(), ResetCadence.UNKNOWN, Instant.parse("2026-10-31T20:00:00Z"), la)
         assertEquals(listOf("demeter:acct1:win1:${oct31.epochSecond}:0"), during.map { it.logicalId })
-        assertEquals(endOfOct31.plus(morning), during.single().triggerAt)
+        assertEquals(afterReset, during.single().triggerAt)
         val night = ReminderPolicy.desiredTriggers(rule(leads = defaultLeads), museWeekly(), ResetCadence.UNKNOWN, Instant.parse("2026-11-01T09:00:00Z"), la)
-        assertEquals(endOfOct31.plus(morning), night.single().triggerAt)
+        assertEquals(afterReset, night.single().triggerAt)
         // Longer quiet hours hold it further, still within twelve hours of the day's end.
         val quiet = rule(leads = defaultLeads, quietStart = 22 * 60, quietEnd = 10 * 60)
         val held = ReminderPolicy.desiredTriggers(quiet, museWeekly(), ResetCadence.UNKNOWN, Instant.parse("2026-11-01T09:00:00Z"), la)
@@ -466,6 +467,14 @@ class ReminderPolicyTest {
         val suppress = d as DeliveryDecision.Suppress
         assertEquals("reset_passed", suppress.reasonCode)
         assertEquals("The reset day has already begun.", suppress.reason)
+    }
+
+    @Test
+    fun `a date-only warning comes at nine even when the clocks change before the reset`() {
+        val nov2 = Instant.parse("2026-11-02T08:00:00Z") // 00:00 PST, the day after the clocks go back
+        val limit = museWeekly().copy(resetAt = nov2)
+        val triggers = ReminderPolicy.desiredTriggers(rule(leads = listOf(2 * 24 * 60)), limit, ResetCadence.UNKNOWN, Instant.parse("2026-10-29T12:00:00Z"), la)
+        assertEquals(listOf(Instant.parse("2026-10-31T16:00:00Z")), triggers.map { it.triggerAt }) // 9 AM PDT
     }
 
     @Test

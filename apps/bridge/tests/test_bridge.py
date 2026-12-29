@@ -340,18 +340,43 @@ class ClaudeTests(TempCase):
                               "--settings", '{"disableAllHooks":true}',
                               "--no-session-persistence", "--strict-mcp-config"])
 
-    def test_runs_at_most_hourly_and_resends_the_original_reading(self):
+    def test_asked_every_8_hours_and_resends_the_original_reading(self):
         claude_log = self.path("claude.jsonl")
         self.env(FAKE_CLAUDE_LOG=claude_log,
                  FAKE_CLAUDE_OUTPUT=os.path.join(FIXTURES, "claude-usage-report.jsonl"))
         state, config = {}, {"claude_path": FAKE_CLAUDE}
         first, _ = bridge.collect_claude(config, state, self.tmp, 1000)
-        again, status = bridge.collect_claude(config, state, self.tmp, 1000 + 3599)
+        again, status = bridge.collect_claude(config, state, self.tmp, 1000 + 8 * 3600 - 1)
         self.assertEqual(again, first)
         self.assertEqual(status, [{"id": "claude", "status": "ok", "detail": None}])
-        bridge.collect_claude(config, state, self.tmp, 1000 + 3600)
+        bridge.collect_claude(config, state, self.tmp, 1000 + 8 * 3600)
         with open(claude_log) as f:
             self.assertEqual(len(f.readlines()), 2)
+
+    def test_asked_again_after_a_reset_but_never_twice_in_an_hour(self):
+        def due(resets_at, now, status="ok"):
+            return bridge.is_due({"at": 10000, "health": {"status": status},
+                                  "windows": [{"resets_at": None}, {"resets_at": resets_at}]}, now)
+        self.assertFalse(due(10600, 13599))  # reset passed, but asked less than an hour ago
+        self.assertTrue(due(10600, 13600))
+        self.assertFalse(due(20000, 19999))
+        self.assertTrue(due(20000, 20000))
+        self.assertFalse(due(9000, 20000))   # already over when it was read: nothing new to learn
+        self.assertFalse(due(None, 13599, "error"))
+        self.assertTrue(due(None, 13600, "error"))
+        self.assertTrue(due(None, 9999))     # asked while the Mac's clock was ahead
+
+    def test_a_last_known_report_is_not_dated_as_new(self):
+        output = self.path("last-known.jsonl")
+        with open(output, "w") as f:
+            f.write(self.read("claude-usage-report.jsonl")
+                    + json.dumps({"type": "result", "result": "Showing last-known usage"}))
+        self.env(FAKE_CLAUDE_LOG=self.path("claude.jsonl"), FAKE_CLAUDE_OUTPUT=output)
+        earlier = [{"resets_at": None, "observed_at": 1000}]
+        state = {"claude_cache": {"at": 1000, "windows": earlier, "health": {"status": "ok"}}}
+        windows, [status] = bridge.collect_claude({"claude_path": FAKE_CLAUDE}, state, self.tmp,
+                                                  1000 + 8 * 3600)
+        self.assertEqual((windows, status["status"]), (earlier, "error"))
 
 
 class AntigravityTests(TempCase):
@@ -367,16 +392,17 @@ class AntigravityTests(TempCase):
             {"name": "Claude and GPT models", "buckets": [
                 {"id": "3p-weekly", "window": "weekly", "remaining_fraction": 1}]}]}}}
 
-    def fake(self, body):
+    def fake(self, body, version="1.6.5"):
         path = self.path("agy")
         with open(path, "w") as f:
-            f.write(f"#!/bin/sh\necho run >> '{self.path('runs')}'\n{body}\n")
+            f.write(f"#!/bin/sh\n[ \"$1\" = --version ] && echo {version} && exit\n"
+                    f"echo \"$*\" >> '{self.path('runs')}'\n{body}\n")
         os.chmod(path, 0o755)
         return {"antigravity_path": path}
 
     def runs(self):
         with open(self.path("runs")) as f:
-            return len(f.readlines())
+            return f.read().splitlines()
 
     def test_an_unused_window_has_no_reset_because_it_slides(self):
         windows = bridge.antigravity_windows(self.report(1, "2026-12-30T16:51:47Z"), self.NOW)
@@ -394,22 +420,35 @@ class AntigravityTests(TempCase):
                        {"data": {"groups": [{"buckets": [None, {"id": 4}]}]}}):
             self.assertEqual(bridge.antigravity_windows(report, 1), [], report)
 
-    def test_signed_out_is_asked_once_not_every_hour(self):
+    def test_signed_out_is_asked_only_once(self):
         config, state = self.fake("echo 'Authentication required. Please visit the URL'"), {}
         for hour in range(3):
-            windows, status = bridge.collect_antigravity(config, state, self.tmp, 1000 + hour * 7200)
+            windows, status = bridge.collect_antigravity(config, state, self.tmp, 1000 + hour * 9 * 3600)
             self.assertEqual(windows, [])
             self.assertIn("signed out", status[0]["detail"])
-        self.assertEqual(self.runs(), 1)
+        self.assertEqual(len(self.runs()), 1)
 
-    def test_runs_at_most_hourly(self):
+    def test_asked_every_8_hours(self):
         out = self.path("out.json")
         with open(out, "w") as f:
-            json.dump(self.report(0.5, "2026-12-27T10:00:00Z"), f)
+            json.dump(self.report(0.5, "2099-12-27T10:00:00Z"), f)
         config, state = self.fake(f"/bin/cat '{out}'"), {}
-        for now, runs in ((1000, 1), (4599, 1), (4600, 2)):
+        for now, runs in ((1000, 1), (1000 + 8 * 3600 - 1, 1), (1000 + 8 * 3600, 2)):
             windows, status = bridge.collect_antigravity(config, state, self.tmp, now)
-            self.assertEqual((len(windows), status[0]["status"], self.runs()), (2, "ok", runs))
+            self.assertEqual((len(windows), status[0]["status"], len(self.runs())), (2, "ok", runs))
+
+    def test_only_a_version_with_the_usage_command_is_given_it(self):
+        old = "--print /usage --output-format json --print-timeout 40s"
+        for version, args in (("1.5.21", old), ("1.5.22", "usage --json"), ("unknown", old)):
+            bridge.run_antigravity(self.fake("", version), self.tmp)
+            self.assertEqual(self.runs()[-1], args, version)
+
+    def test_a_failed_ask_keeps_the_last_reading(self):
+        earlier = [{"resets_at": None, "observed_at": 1000}]
+        state = {"antigravity_cache": {"at": 1000, "windows": earlier, "health": {"status": "ok"}}}
+        windows, [status] = bridge.collect_antigravity(self.fake("exit 1"), state, self.tmp,
+                                                       1000 + 8 * 3600)
+        self.assertEqual((windows, status["status"]), (earlier, "unavailable"))
 
 
 class CryptoTests(TempCase):
@@ -425,8 +464,8 @@ class CryptoTests(TempCase):
     def test_envelope_round_trip_verifies_with_openssl(self):
         spki = bridge.public_key_der(TEST_KEY)
         payload = bridge.encode_payload(bridge.build_payload("b", 1, 2, [], []))
-        envelope = bridge.build_envelope(TEST_KEY, bridge.key_id_of(spki), payload)
-        self.assertEqual(set(envelope), {"format", "key_id", "payload", "sig"})
+        envelope = bridge.build_envelope(TEST_KEY, bridge.key_id_of(spki), payload, {"key_id": "x"})
+        self.assertEqual(set(envelope), {"format", "key_id", "payload", "sig", "pairing"})
         self.assertEqual(envelope["format"], "demeter.bridge/1")
         body, sig = decode(envelope)
         self.assertEqual(body, payload)
@@ -447,7 +486,7 @@ class CryptoTests(TempCase):
         paired = base64.b64decode(VECTORS["paired"]["public_key"])
         stranger = base64.b64decode(VECTORS["stranger"]["public_key"])
         self.assertEqual(paired, bridge.public_key_der(TEST_KEY))
-        expect = {"valid": True, "bridge_mismatch": True, "future": True, "version_2": True,
+        expect = {"valid": True, "with_pairing": True, "bridge_mismatch": True, "future": True, "version_2": True,
                   "mixed_windows": True, "no_windows": True, "tampered": False,
                   "wrong_key": False}
         for name, verifies in expect.items():
@@ -569,13 +608,34 @@ class CarrierTests(TempCase):
         self.assertEqual(result["status"], "failed")
         self.assertIn("couldn't create file", result["detail"])
 
-    def test_folder_carrier_replaces_atomically(self):
+    def test_folder_delivery_overwrites_the_same_file(self):
         folder = self.path("synced")
         os.mkdir(folder)
+        target = os.path.join(folder, "demeter-bridge.json")
+        with open(target, "w") as f:
+            f.write("a longer file from the run before")
+        inode = os.stat(target).st_ino
         result = bridge.deliver_folder(folder, [("demeter-bridge.json", self.file)])
         self.assertEqual(result["status"], "delivered")
         self.assertEqual(os.listdir(folder), ["demeter-bridge.json"])
+        self.assertEqual(os.stat(target).st_ino, inode)
+        with open(target) as f:
+            self.assertEqual(f.read(), "{}")
         self.assertEqual(bridge.deliver_folder(self.path("missing"), [])["status"], "skipped")
+
+    def test_folder_and_phone_are_both_served_and_neither_stops_the_other(self):
+        folder, files = self.path("synced"), [("demeter-bridge.json", self.file)]
+        os.mkdir(folder)
+        config = {"carrier": "adb", "adb_path": FAKE_ADB, "folder": folder}
+        self.assertEqual(bridge.deliver(config, files)["status"], "partly delivered")  # no phone
+        self.assertEqual(os.listdir(folder), ["demeter-bridge.json"])
+        self.env(FAKE_ADB_DEVICES="4B11:device")
+        self.assertEqual(bridge.deliver(config, files)["status"], "delivered")
+        shutil.rmtree(self.phone)
+        shutil.rmtree(folder)
+        self.assertEqual(bridge.deliver(config, files)["status"], "partly delivered")
+        self.assertTrue(os.path.exists(os.path.join(self.phone, *PHONE_FOLDER,
+                                                    "demeter-bridge.json")))
 
 
 class CommandTests(TempCase):
@@ -590,9 +650,15 @@ class CommandTests(TempCase):
                  FAKE_CODEX_LOG=self.path("rpc.jsonl"), FAKE_ADB_LOG=self.adb_log,
                  FAKE_ADB_ROOT=self.phone, FAKE_ADB_DEVICES="",
                  CODEX_HOME=self.path("codex-home"))
+        # `setup` looks for adb itself, and must never find the real one with a phone plugged in.
+        sdk_adb = mock.patch.object(bridge, "SDK_ADB", FAKE_ADB)
+        sdk_adb.start()
+        self.addCleanup(sdk_adb.stop)
         agents = mock.patch.object(bridge, "LAUNCH_AGENTS_DIR", self.path("LaunchAgents"))
         agents.start()
         self.addCleanup(agents.stop)
+        for name in ("ICLOUD_DRIVE", "CLOUD_STORAGE"):
+            mock.patch.object(bridge, name, self.path(name)).start()
         self.launchctl = mock.patch.object(
             bridge, "_launchctl", return_value=subprocess.CompletedProcess([], 0, "", "")).start()
         self.addCleanup(mock.patch.stopall)
@@ -622,6 +688,65 @@ class CommandTests(TempCase):
     def delivered_payload(self, folder):
         with open(os.path.join(folder, "demeter-bridge.json")) as f:
             return json.loads(decode(json.load(f))[0])
+
+    def test_setup_icloud_writes_one_file_that_can_also_pair(self):
+        code, out = self.bridge("setup", "--no-launchagent", "--icloud")
+        self.assertEqual(code, 1)
+        self.assertIn("iCloud Drive is off", out)
+        os.mkdir(bridge.ICLOUD_DRIVE)
+        paths, out = self.setup_bridge("--icloud")
+        self.assertIn("Automatic updates", out)
+        self.assertNotIn("USB", out)
+        self.assertEqual(self.bridge("run")[0], 0)
+        folder = os.path.join(bridge.ICLOUD_DRIVE, "Demeter")
+        with open(os.path.join(folder, "demeter-bridge.json")) as f:
+            envelope = json.load(f)
+        self.assertEqual(envelope["pairing"],
+                         bridge.read_json(os.path.join(folder, "demeter-bridge-pairing.json")))
+        self.assertEqual(envelope["pairing"]["key_id"], envelope["key_id"])
+        self.assertFalse(os.path.exists(self.adb_log))  # adb was never started
+
+    def test_plain_setup_keeps_the_earlier_choices(self):
+        options = ("--folder", self.path("synced"), "--enable-claude", "--enable-antigravity")
+        paths, _ = self.setup_bridge(*options)
+        before = bridge.read_json(paths.config)
+        self.assertEqual((before["carrier"], before["enable_claude"]), ("folder", True))
+        self.setup_bridge()
+        self.assertEqual(bridge.read_json(paths.config), before)
+
+    def test_google_drive_folder_is_found_or_asked_for(self):
+        def drive(account, *names):
+            for name in names:
+                os.makedirs(os.path.join(bridge.CLOUD_STORAGE, "GoogleDrive-" + account, name))
+
+        def refuses():
+            code, out = self.bridge("setup", "--no-launchagent", "--google-drive")
+            self.assertEqual(code, 1)
+            self.assertIn("--folder", out)
+
+        refuses()  # Google Drive is not there
+        drive("a@example.com", ".hidden", "Shared drives", "Meine Ablage")
+        self.assertEqual(os.path.basename(bridge.google_drive_root()), "Meine Ablage")
+        drive("a@example.com", "Another")
+        refuses()  # two candidates
+        drive("a@example.com", "My Drive")
+        self.setup_bridge("--google-drive")
+        self.assertTrue(os.path.isdir(os.path.join(
+            bridge.CLOUD_STORAGE, "GoogleDrive-a@example.com", "My Drive", "Demeter")))
+        drive("b@example.com", "My Drive")
+        refuses()  # two accounts
+
+    def test_the_phone_still_gets_its_pairing_file_when_only_the_folder_was_reached(self):
+        folder = self.path("synced")
+        paths, _ = self.setup_bridge("--folder", folder, "--carrier", "adb")
+        self.assertEqual(self.bridge("run")[0], 0)
+        self.assertEqual(self.delivered_payload(folder)["seq"], 1)
+        self.assertFalse(bridge.read_json(paths.state)["pairing_delivered"])
+        self.env(FAKE_ADB_DEVICES="4B11:device")
+        self.assertEqual(self.bridge("run")[0], 0)
+        self.assertEqual(self.phone_file("demeter-bridge-pairing.json")["name"], "Test Mac")
+        self.assertTrue(bridge.read_json(paths.state)["pairing_delivered"])
+        self.assertIn(f"{folder} and the one connected phone", self.bridge("status")[1])
 
     def assert_a_run_meanwhile_never_reuses_a_seq(self, target, *command):
         """A scheduled run fires while `command` is inside bridge.<target>."""

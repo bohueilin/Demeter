@@ -25,7 +25,7 @@ import com.demeter.domain.model.ConfirmationState
 import com.demeter.domain.model.Provider
 import com.demeter.domain.model.SourceType
 import com.demeter.domain.model.WindowKind
-import com.demeter.domain.reminder.EvidencePolicy
+import com.demeter.domain.reminder.ReminderDefaults
 import com.demeter.domain.reminder.ReminderRule
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -112,9 +112,12 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Adds one more account of a tool, under the name the person gave it. */
+    /** Adds one more account of a tool, under the name the person gave it. Examples don't count, so they go first. */
     fun addAccount(provider: Provider, name: String, onAdded: (accountId: String) -> Unit) {
-        viewModelScope.launch { if (repo.canAddAccount(provider)) onAdded(repo.addAccount(provider, name.trim())) }
+        viewModelScope.launch {
+            removeSamples()
+            if (repo.canAddAccount(provider)) onAdded(repo.addAccount(provider, name.trim()))
+        }
     }
 
     fun renameAccount(accountId: String, name: String) {
@@ -164,23 +167,12 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
      * serialized behind a mutex and always reads the CURRENT persisted rule, so rapid
      * multi-select taps in the quick sheet can never drop each other's updates. Only
      * lead membership and enablement change; every other setting is preserved. A rule
-     * is created with the editor's defaults when none exists.
+     * is created with [ReminderDefaults.newRule] when none exists.
      */
     fun toggleQuickLead(accountId: String, windowId: String, leadMinutes: Int) {
         viewModelScope.launch {
             quickLeadMutex.withLock {
-                val base = repo.ruleForWindow(windowId) ?: ReminderRule(
-                    id = java.util.UUID.randomUUID().toString(),
-                    accountId = accountId,
-                    windowId = windowId,
-                    leadMinutes = emptyList(),
-                    evidencePolicy = EvidencePolicy.LAST_KNOWN,
-                    remindWhenUnknown = false,
-                    minRemainingPercent = 10,
-                    quietStartMinuteOfDay = null,
-                    quietEndMinuteOfDay = null,
-                    enabled = true,
-                )
+                val base = repo.ruleForWindow(windowId) ?: ReminderDefaults.newRule(java.util.UUID.randomUUID().toString(), accountId, windowId, emptyList())
                 val armed = base.enabled && leadMinutes in base.leadMinutes
                 val newLeads =
                     if (armed) base.leadMinutes.toSet() - leadMinutes
@@ -220,6 +212,8 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
         NotificationHelper.cancelImports(getApplication(), importIds)
         NotificationHelper.cancelReminders(getApplication(), accountId)
         container.reconciler.reconcile("account_deleted")
+        // Last: the reconciler needs these rows to cancel their alarms.
+        repo.reminderDao.deleteScheduledForAccount(accountId)
         UsageWidget.refresh(getApplication())
     }
 
@@ -364,10 +358,11 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
                     container.db.clearAllTables()
                 }
                 // "Delete all data" must mean all of it — the saved email address is personal data too.
-                prefs.edit().remove(EmailComposer.PREF_EMAIL).apply()
+                prefs.edit().remove(EmailComposer.PREF_EMAIL).remove("privacy_secure").apply()
+                privacySecure.value = false
                 // Capture settings and folder grants go too: nothing keeps watching after a wipe.
                 capture.screenshotTree?.let { FolderGrants.release(getApplication(), it) }
-                capture.bridgeTree?.let { FolderGrants.release(getApplication(), it) }
+                capture.bridgeUri?.let { FolderGrants.release(getApplication(), it) }
                 capture.clear()
                 CaptureJobs.schedule(getApplication())
                 // Posted notifications show nicknames and figures (and offer an Undo for data
@@ -425,7 +420,7 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
                 // ledger rows go, and so does the key behind them — unless the Mac bridge still
                 // keys its own file's row with it, which would then read its last snapshot again.
                 container.db.inboxDao().clearLedger(com.demeter.app.platform.capture.ScreenshotInbox.SOURCE)
-                if (capture.bridgeTree == null) com.demeter.app.platform.capture.ScreenshotInbox.forgetLedgerKey()
+                if (capture.bridgeUri == null) com.demeter.app.platform.capture.ScreenshotInbox.forgetLedgerKey()
             }
             CaptureJobs.schedule(app)
             captureChanged()
@@ -457,15 +452,19 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- Mac bridge ----
 
-    fun chooseBridgeFolder(treeUri: Uri) {
+    /** [source] is the Mac's one file, or the folder it fills over a cable. */
+    fun chooseBridge(source: Uri) {
         val app = getApplication<DemeterApp>()
-        if (!FolderGrants.persist(app, treeUri)) return
-        capture.bridgeTree?.takeIf { it != treeUri }?.let { FolderGrants.release(app, it) }
-        capture.bridgeTree = treeUri
+        if (!FolderGrants.persist(app, source)) {
+            message.value = Message("Android didn't keep access to that. Please choose it again.")
+            return
+        }
+        capture.bridgeUri?.takeIf { it != source }?.let { FolderGrants.release(app, it) }
+        capture.bridgeUri = source
         CaptureJobs.schedule(app)
         captureChanged()
         viewModelScope.launch {
-            repo.logEvent(null, null, "bridge_folder", "Demeter now reads your Mac's numbers from ${FolderGrants.displayPath(treeUri)}.")
+            repo.logEvent(null, null, "bridge_folder", "Demeter now reads your Mac's numbers from ${FolderGrants.displayPath(source)}.")
             CapturePass.run(app, "manual")
             captureChanged()
         }
@@ -535,7 +534,7 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Turns the Mac bridge off: unpairs every Mac, drops its questions and stops watching the folder. */
+    /** Turns the Mac bridge off: unpairs every Mac, drops its questions and stops reading its file. */
     fun disableBridge() {
         val app = getApplication<DemeterApp>()
         viewModelScope.launch {
@@ -543,8 +542,8 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
                 container.db.bridgeDao().pairingsOnce().forEach { BridgeInbox.unpair(app, capture, it.bridgeId) }
                 capture.bridgeUnlinkedJson = null
                 capture.bridgeIgnoredKeys = emptySet()
-                capture.bridgeTree?.let { FolderGrants.release(app, it) }
-                capture.bridgeTree = null
+                capture.bridgeUri?.let { FolderGrants.release(app, it) }
+                capture.bridgeUri = null
                 container.db.inboxDao().clearLedger(BridgeInbox.SOURCE)
                 // The last inbox off: the ledger key has nothing left to match.
                 if (capture.screenshotTree == null) com.demeter.app.platform.capture.ScreenshotInbox.forgetLedgerKey()
@@ -631,7 +630,7 @@ class DemeterViewModel(app: Application) : AndroidViewModel(app) {
 
     /** "Needs a quick look" must not linger once nothing waits in Review. */
     private suspend fun clearReviewNotificationIfDone() {
-        if (container.db.inboxDao().pendingCount() == 0) NotificationHelper.cancelNeedsReview(getApplication())
+        if (repo.dropResetPending() == 0) NotificationHelper.cancelNeedsReview(getApplication())
     }
 
     fun logPermissionResult(granted: Boolean) {

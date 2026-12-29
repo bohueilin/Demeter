@@ -31,6 +31,7 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -74,7 +75,7 @@ fun OnboardingScreen(onStart: () -> Unit, onExample: () -> Unit) {
                 TextButton(onClick = onExample, Modifier.align(Alignment.End)) { Text("See the full example") }
                 Spacer(Modifier.height(4.dp))
                 Step(1, "Open a tool's usage page")
-                Step(2, "Take a screenshot", "Demeter reads what's left from the picture.")
+                Step(2, "Take a screenshot and choose it in Demeter", "It reads what's left and when it resets.")
                 Step(3, "Use the one in red")
                 Spacer(Modifier.height(12.dp))
                 Text(
@@ -112,11 +113,11 @@ internal fun Step(number: Int, title: String, detail: String? = null, content: @
     Row(Modifier.padding(vertical = 8.dp)) {
         val circle = with(LocalDensity.current) { 28.sp.toDp() } // grows with the number in it
         Box(Modifier.size(circle).clip(CircleShape).background(colors.primaryContainer), Alignment.Center) {
-            Text("$number", style = MaterialTheme.typography.labelLarge, color = colors.onPrimaryContainer)
+            Text("$number", Modifier.semantics { contentDescription = "Step $number" }, style = MaterialTheme.typography.labelLarge, color = colors.onPrimaryContainer)
         }
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f).padding(top = 3.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
             detail?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant) }
             content()
         }

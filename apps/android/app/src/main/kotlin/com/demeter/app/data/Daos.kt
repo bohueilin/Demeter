@@ -154,6 +154,9 @@ interface ReminderDao {
     @Query("SELECT * FROM scheduled_reminders WHERE accountId = :accountId ORDER BY triggerAtEpochSec DESC LIMIT 20")
     fun scheduledForAccount(accountId: String): Flow<List<ScheduledReminderEntity>>
 
+    @Query("DELETE FROM scheduled_reminders WHERE accountId = :accountId")
+    suspend fun deleteScheduledForAccount(accountId: String)
+
     @Insert
     suspend fun insertEvent(event: ReminderEventEntity)
 

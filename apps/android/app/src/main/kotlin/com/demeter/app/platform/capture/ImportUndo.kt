@@ -26,7 +26,7 @@ object ImportUndo {
     ) {
         /** What the update recorded, dated like every card, so last cycle's figure never reads as current. */
         fun describe(now: Instant, zone: ZoneId = ZoneId.systemDefault()): String =
-            "Checked ${TimeFormat.agoPhrase(readAt, now)}: $summary" +
+            "Checked ${TimeFormat.agoPhrase(readAt, now, zone)}: $summary" +
                 if (windows.any { it.resetHasPassed(now, zone) }) " (has reset since)" else ""
     }
 
