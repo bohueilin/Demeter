@@ -168,6 +168,11 @@ class ImportEvidenceTest {
             assertEquals(label, "short", ImportEvidence.match(short, listOf(short), listOf(typed, shortTyped))?.id)
         }
 
+        // A page that renamed its 5-hour limit still shows the same one.
+        val oldName = shortTyped.copy(label = "Current session", source = SourceType.SCREENSHOT)
+        val newName = row("5-hour limit", WindowKind.SESSION)
+        assertEquals("short", ImportEvidence.match(newName, listOf(newName), listOf(oldName))?.id)
+
         // One model's or a side product's limit is another limit, even alone on a cropped page.
         for (label in listOf("Fable only", "Antigravity weekly", "Code review", "GPT-5 weekly usage limit")) assertNull(label, matched(label))
         // The page leaves a choice, or the limit has a name of its own already.

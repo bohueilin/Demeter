@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.widget.Toast
 import com.demeter.app.BuildConfig
 
 /**
@@ -44,7 +45,9 @@ object EmailComposer {
 
     fun compose(context: Context, to: String, subject: String, body: String) {
         val intent = intentFor(to, subject, body).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { context.startActivity(intent) }
+        runCatching { context.startActivity(intent) }.onFailure {
+            Toast.makeText(context, "No mail app found. Write to $to", Toast.LENGTH_LONG).show()
+        }
     }
 
     /** Very small sanity check — enough to hide the action when the field is blank or clearly wrong. */

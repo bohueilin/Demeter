@@ -57,6 +57,10 @@ class NotificationHelperTest {
                 "You had 64% left 3h ago. Take a new screenshot to see what is left now.",
             text(ReminderIntent.CHECK_USAGE, 64),
         )
+        // No screenshot shows the limit only the Mac reads.
+        val fromMac = weekly.copy(label = "Antigravity weekly", source = SourceType.BRIDGE)
+        assertEquals("You had 64% left 3h ago. Open Demeter to check for a newer number.", text(ReminderIntent.CHECK_USAGE, 64, window = fromMac).second)
+        assertEquals("Open Demeter to check for a newer number.", text(ReminderIntent.RESET_HAPPENED, null, window = fromMac).second)
         // Nothing seen since an earlier reset: the old number is left out.
         assertEquals(
             "Claude (Weekly limit) resets tomorrow, 10:00 AM" to "Take a screenshot of its usage page to see what is left.",

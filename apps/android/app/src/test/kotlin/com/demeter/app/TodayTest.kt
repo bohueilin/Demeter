@@ -65,6 +65,18 @@ class TodayTest {
     }
 
     @Test
+    fun `the Mac's numbers stay current between its readings`() {
+        fun title(hours: Long, kind: WindowKind) = nextTitle(
+            "Gemini",
+            limit(gemini, 80, Duration.ofDays(1), kind).copy(observedAt = now.minus(Duration.ofHours(hours)), source = SourceType.BRIDGE),
+            now,
+        )
+        assertEquals("Use Gemini next", title(9, WindowKind.WEEKLY))
+        assertEquals("Check Gemini first", title(10, WindowKind.WEEKLY))
+        assertEquals("Check Gemini first", title(2, WindowKind.SESSION))
+    }
+
+    @Test
     fun `Perplexity is never the one to use next`() {
         assertNull(next(limit(perplexity, 95, Duration.ofHours(5))))
     }

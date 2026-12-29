@@ -9,6 +9,7 @@ enum class EvidenceAxis { CURRENT, AGING, STALE }
 object FreshnessPolicy {
     private val MIN_TTL: Duration = Duration.ofMinutes(30)
     private val MAX_TTL: Duration = Duration.ofHours(6)
+    private val MAC_TTL: Duration = Duration.ofHours(9)
     private val UNKNOWN_DURATION_TTL: Duration = Duration.ofHours(2)
 
     /** freshness_ttl = min(6h, max(30m, 25% of known window duration)); 2h when duration unknown. */
@@ -28,8 +29,15 @@ object FreshnessPolicy {
         }
     }
 
-    fun isCurrent(window: UsageWindow, now: Instant): Boolean =
-        evidenceAxis(window.observedAt, window.effectiveDuration, now) == EvidenceAxis.CURRENT
+    /**
+     * Whether the number may be acted on without a new look. The Mac asks some tools only every
+     * 8 hours, so its long limits stay current a little longer than that.
+     */
+    fun isCurrent(window: UsageWindow, now: Instant): Boolean {
+        val usual = ttl(window.effectiveDuration)
+        val isLongFromMac = window.source == SourceType.BRIDGE && usual == MAX_TTL
+        return Duration.between(window.observedAt, now) <= if (isLongFromMac) MAC_TTL else usual
+    }
 }
 
 object DashboardPolicy {

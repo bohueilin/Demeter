@@ -61,6 +61,8 @@ import com.demeter.app.ui.theme.DemeterColors
 import com.demeter.domain.model.DashboardPolicy
 import com.demeter.domain.model.FreshnessPolicy
 import com.demeter.domain.model.MonitoredAccount
+import com.demeter.domain.model.Provider
+import com.demeter.domain.model.SourceType
 import com.demeter.domain.model.UsageWindow
 import java.time.Instant
 import java.time.ZoneId
@@ -169,6 +171,7 @@ fun TodayScreen(
                                 reminderOn = rules.any { it.windowId == limit.id && it.enabled },
                                 onOpen = { onOpenTool(next.id) },
                                 onReminders = { remindersFor = next to limit },
+                                onOpenAutomatic = onOpenAutomatic,
                                 modifier = Modifier.animateItem(),
                             )
                             else -> {
@@ -304,11 +307,14 @@ private fun UseNextCard(
     reminderOn: Boolean,
     onOpen: () -> Unit,
     onReminders: () -> Unit,
+    onOpenAutomatic: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val percent = percentLeft(limit) ?: 0 // a suggestion always has a number
     val isCurrent = FreshnessPolicy.isCurrent(limit, now)
+    // The Mac reads Antigravity's limit, which Gemini's usage page doesn't show.
+    val onlyMacKnows = !isCurrent && limit.source == SourceType.BRIDGE && account.provider == Provider.GOOGLE
     Card(
         onClick = onOpen,
         modifier = modifier.fillMaxWidth(),
@@ -345,10 +351,21 @@ private fun UseNextCard(
             pace?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
             Spacer(Modifier.height(16.dp))
             Button(
-                onClick = { if (isCurrent) ProviderLinks.openHome(context, account.provider) else ProviderLinks.openUsage(context, account.provider) },
+                onClick = {
+                    when {
+                        onlyMacKnows -> onOpenAutomatic()
+                        isCurrent -> ProviderLinks.openHome(context, account.provider)
+                        else -> ProviderLinks.openUsage(context, account.provider)
+                    }
+                },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = DemeterColors.UseNext),
-            ) { Text("Open ${account.provider.displayLabel}", style = MaterialTheme.typography.titleMedium) }
+            ) {
+                Text(
+                    if (onlyMacKnows) "Check automatic updates" else "Open ${account.provider.displayLabel}",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
         }
     }
 }

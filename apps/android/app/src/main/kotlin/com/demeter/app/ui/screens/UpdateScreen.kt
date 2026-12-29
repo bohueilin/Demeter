@@ -161,7 +161,7 @@ private val MAC_TOOLS = setOf(Provider.OPENAI, Provider.ANTHROPIC, Provider.GOOG
 
 /** Where to look, for the tools whose page isn't obvious once opened. */
 private fun usagePageHint(provider: Provider): String? = when (provider) {
-    Provider.OPENAI -> "The page says Codex. It covers ChatGPT too."
+    Provider.OPENAI -> "The page may say Codex. The limit is the same for ChatGPT."
     Provider.MUSE -> "Then tap Settings"
     else -> null
 }

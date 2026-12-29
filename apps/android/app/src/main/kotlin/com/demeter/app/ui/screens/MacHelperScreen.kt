@@ -155,7 +155,7 @@ fun MacHelperScreen(viewModel: DemeterViewModel, onBack: () -> Unit) {
         if (source == null || !granted) {
             Text(
                 "Your Mac can send your numbers here a few times a day, while it's awake.\n\n" +
-                    "It covers ChatGPT's Codex limit, Claude, and Gemini's Antigravity limit. Muse and Perplexity still need a screenshot.",
+                    "It covers ChatGPT and Codex, Claude, and Gemini's Antigravity limit. Muse and Perplexity still need a screenshot.",
                 style = MaterialTheme.typography.bodyLarge,
             )
             Spacer(Modifier.height(10.dp))
@@ -203,8 +203,9 @@ fun MacHelperScreen(viewModel: DemeterViewModel, onBack: () -> Unit) {
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        // Two even lines are easier to compare.
+                        // Two even lines are easier to compare; TalkBack reads one character at a time.
                         p.fingerprint.take(19) + "\n" + p.fingerprint.drop(20),
+                        Modifier.semantics { contentDescription = p.fingerprint.toList().joinToString(" ") },
                         style = MaterialTheme.typography.titleMedium,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.SemiBold,

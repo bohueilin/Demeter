@@ -3,6 +3,7 @@ package com.demeter.app.data
 import com.demeter.domain.model.CapacityState
 import com.demeter.domain.model.SourceType
 import com.demeter.domain.model.UsageWindow
+import com.demeter.domain.model.WindowKind
 import java.time.Instant
 
 /**
@@ -52,7 +53,9 @@ internal object ImportEvidence {
         val main = page.filter { it.kind == parsed.kind && MAIN_NAME.matches(it.label) }
         val own = existing.singleOrNull { it.kind == parsed.kind } ?: return null
         val isUnnamed = own.source != SourceType.SCREENSHOT && own.label == own.kind.usualName
-        return own.takeIf { isUnnamed && main.singleOrNull() == parsed }
+        // Pages call the same 5-hour limit "Current session" or "5-hour limit".
+        val isRenamed = own.kind == WindowKind.SESSION && MAIN_NAME.matches(own.label)
+        return own.takeIf { (isUnnamed || isRenamed) && main.singleOrNull() == parsed }
     }
 
     /**

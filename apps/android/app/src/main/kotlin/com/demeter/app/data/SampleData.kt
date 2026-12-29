@@ -63,7 +63,7 @@ object SampleData {
         )
         tool(Provider.GOOGLE, hour.multipliedBy(3), Limit("Weekly limit", WindowKind.WEEKLY, 68, day.multipliedBy(6)))
         tool(Provider.MUSE, hour.multipliedBy(3), Limit("Weekly limit", WindowKind.WEEKLY, 0, day.multipliedBy(3)))
-        tool(Provider.PERPLEXITY, hour.multipliedBy(3), Limit("Monthly limit", WindowKind.MONTHLY, 90, day.multipliedBy(12)))
+        tool(Provider.PERPLEXITY, hour.multipliedBy(3), Limit("Weekly limit", WindowKind.WEEKLY, 90, day.multipliedBy(5)))
     }
 
     private class Limit(val label: String, val kind: WindowKind, val left: Int, val resetsIn: Duration)

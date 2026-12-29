@@ -28,7 +28,7 @@ text(940, 684, "28% used", 42)  # on the label's row, as on the real page
 text(80, 820, f"Resets {reset:%a} {reset:%I:%M %p}".replace(" 0", " "), 42, "gray")
 
 exif = Image.Exif()
-exif.get_ifd(0x8769).update({0x9003: now.strftime("%Y:%m:%d %H:%M:%S"), 0x9011: now.strftime("%z")[:3] + ":" + now.strftime("%z")[3:]})
+exif[0x8769] = {0x9003: now.strftime("%Y:%m:%d %H:%M:%S"), 0x9011: now.strftime("%z")[:3] + ":" + now.strftime("%z")[3:]}
 target = Path(__file__).with_name("review-sample.png")
 page.save(target, exif=exif)
 print(f"Wrote {target}: 72% left, resets {reset:%A %b %d}")
