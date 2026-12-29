@@ -8,6 +8,7 @@ uses /usr/bin/openssl (ECDSA P-256, SHA-256).
 import argparse
 import base64
 import contextlib
+import errno
 import fcntl
 import glob
 import hashlib
@@ -44,6 +45,7 @@ ASK_INTERVAL_S = 8 * 3600
 ASK_AGAIN_SOON_S = 55 * 60  # under an hour, so that every fourth run asks
 ADB_TIMEOUT_S = 60
 ASK_TO_ALLOW = "macOS may be asking on the Mac's screen; choose Allow"
+BLOCKED = "macOS blocks it; allow it in System Settings > Privacy & Security > Files & Folders"
 FOLDER_TIMEOUT_S = 180  # long enough for someone at the Mac to answer a macOS permission question
 
 USER_HOME = os.path.expanduser("~")
@@ -97,6 +99,7 @@ class Paths:
         self.outbox = os.path.join(self.state_dir, "outbox")
         self.lock = os.path.join(self.state_dir, "run.lock")
         self.installed_script = os.path.join(self.state_dir, "demeter_bridge.py")
+        self.app = os.path.join(self.state_dir, "Demeter.app")
         self.log = os.path.join(self.log_dir, "bridge.log")
         self.plist = os.path.join(LAUNCH_AGENTS_DIR, LABEL + ".plist")
 
@@ -871,7 +874,8 @@ def deliver_folder(folder, files):
                 f.truncate()
                 os.fsync(f.fileno())
     except OSError as e:
-        return delivery("failed", f"Could not write into {folder}: {e.strerror}.", folder)
+        reason = BLOCKED if e.errno == errno.EPERM else e.strerror
+        return delivery("failed", f"Could not write into {folder}: {reason}.", folder)
     finally:
         signal.alarm(0)
     return delivery("delivered", f"Delivered to {folder}.", folder)
@@ -918,8 +922,49 @@ def chosen_folder(args):
 
 # ---------------------------------------------------------------- LaunchAgent
 
+# macOS refuses the cloud folder to a nameless background program without asking. It asks once for an
+# app, and what the app starts may then use the folder too. So this app's only job is to start the helper.
+APP_SOURCE = """
+#include <spawn.h>
+#include <sys/wait.h>
+extern char **environ;
+int main(int argc, char **argv) {
+    pid_t child;
+    int status;
+    if (argc < 2 || posix_spawn(&child, argv[1], 0, 0, argv + 1, environ)) return 1;
+    waitpid(child, &status, 0);
+    return status != 0;
+}
+"""
+
+
+def app_program(paths):
+    return os.path.join(paths.app, "Contents", "MacOS", "Demeter")
+
+
+def build_app(paths):
+    if os.path.exists(app_program(paths)):
+        return  # a rebuilt app would be a new one to macOS, and it would ask again
+    os.makedirs(os.path.dirname(app_program(paths)), exist_ok=True)
+    write_bytes_atomic(os.path.join(paths.app, "Contents", "Info.plist"), plistlib.dumps({
+        "CFBundleIdentifier": "com.demeter.helper",
+        "CFBundleName": "Demeter",
+        "CFBundleExecutable": "Demeter",
+        "CFBundlePackageType": "APPL",
+        "LSMinimumSystemVersion": "13.0",
+        "LSUIElement": True,
+        "NSFileProviderDomainUsageDescription": "Demeter saves one small file there for your phone to read.",
+    }))
+    for command in (["cc", "-mmacosx-version-min=13.0", "-x", "c", "-", "-o", app_program(paths)],
+                    ["codesign", "--force", "--sign", "-", paths.app]):
+        done = subprocess.run(command, input=APP_SOURCE, capture_output=True, text=True)
+        if done.returncode != 0:
+            shutil.rmtree(paths.app)
+            raise BridgeError(f"could not build Demeter.app: {done.stderr.strip()}")
+
+
 def launchagent_plist(paths):
-    args = [PYTHON, paths.installed_script, "run"]
+    args = [app_program(paths), PYTHON, paths.installed_script, "run"]
     if paths.custom:
         args += ["--home", paths.state_dir]
     return {
@@ -949,6 +994,7 @@ def install_launchagent(paths):
     if source != paths.installed_script:
         shutil.copyfile(source, paths.installed_script)
     os.chmod(paths.installed_script, 0o700)
+    build_app(paths)
     os.makedirs(os.path.dirname(paths.plist), exist_ok=True)
     write_bytes_atomic(paths.plist, plistlib.dumps(launchagent_plist(paths)))
     domain = f"gui/{os.getuid()}"
@@ -1137,9 +1183,14 @@ def cmd_run(args, paths, sessions_dir=None):
             state["pairing_delivered"] = True
         state["last_run"] = {"at": payload["issued_at"], "seq": payload["seq"],
                              "windows": windows, "collectors": collectors}
-        blocked = ASK_TO_ALLOW in result["detail"]
-        if blocked and ASK_TO_ALLOW not in (state.get("last_delivery") or {}).get("detail", ""):
-            notify_mac("Demeter couldn't write to your cloud folder. If macOS asks about access, choose Allow.")
+        folder = config.get("folder")
+        reached = not folder or f"Delivered to {folder}." in result["detail"]
+        state["folder_misses"] = 0 if reached else state.get("folder_misses", 0) + 1
+        # The second miss in a row: a cloud app that is only restarting stays quiet.
+        if state["folder_misses"] == 2:
+            notify_mac("Your phone isn't getting new numbers: Demeter can't write to your cloud folder. "
+                       "Check that your cloud app is running, and that macOS allows it under "
+                       "Privacy & Security > Files & Folders.")
         state["last_delivery"] = dict(result, at=int(time.time()))
         write_json(paths.state, state)
     health_text = ", ".join(f"{c['id']} {c['status']}" for c in collectors)
@@ -1237,6 +1288,7 @@ def cmd_uninstall(args, paths):
         print("No LaunchAgent was installed.")
     if os.path.exists(paths.installed_script):
         os.remove(paths.installed_script)
+    shutil.rmtree(paths.app, ignore_errors=True)
     if args.purge:
         shutil.rmtree(paths.state_dir, ignore_errors=True)
         shutil.rmtree(paths.log_dir, ignore_errors=True)

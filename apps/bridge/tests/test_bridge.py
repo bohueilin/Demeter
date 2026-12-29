@@ -6,6 +6,7 @@ The live smoke test reads this Mac's real Codex limits: DEMETER_BRIDGE_LIVE=1.
 """
 import base64
 import contextlib
+import errno
 import io
 import json
 import os
@@ -878,6 +879,32 @@ class CommandTests(TempCase):
         self.assertEqual(seqs, [1, 2, 3])
         self.assertEqual(bridge.read_json(bridge.Paths(self.home).state)["seq"], 3)
 
+    def test_a_cloud_folder_that_keeps_failing_is_reported_once_on_the_mac(self):
+        folder = self.path("synced")
+        self.setup_bridge("--carrier", "folder", "--folder", folder)
+        real_open = os.open
+
+        def refused(path, *args, **kwargs):
+            if str(path).startswith(folder):
+                raise PermissionError(errno.EPERM, "Operation not permitted")
+            return real_open(path, *args, **kwargs)
+
+        def misses(times):
+            with mock.patch.object(bridge.os, "open", refused):
+                for _ in range(times):
+                    self.bridge("run")
+
+        with mock.patch.object(bridge, "notify_mac") as notice:
+            misses(1)
+            self.assertEqual(notice.call_count, 0)
+            misses(3)
+            self.assertEqual(notice.call_count, 1)
+            self.assertIn("Files & Folders",
+                          bridge.read_json(bridge.Paths(self.home).state)["last_delivery"]["detail"])
+            self.bridge("run")  # it works again, so the next bad spell is reported too
+            misses(2)
+            self.assertEqual(notice.call_count, 2)
+
     def test_unreachable_phone_exits_0_and_pairing_follows_on_next_reachable_run(self):
         paths, out = self.setup_bridge()
         self.assertIn("not delivered yet", out)
@@ -938,7 +965,12 @@ class CommandTests(TempCase):
             plist = plistlib.load(f)
         self.assertEqual(plist["Label"], "com.demeter.bridge")
         self.assertEqual(plist["ProgramArguments"],
-                         ["/usr/bin/python3", paths.installed_script, "run", "--home", self.home])
+                         [bridge.app_program(paths), "/usr/bin/python3", paths.installed_script, "run",
+                          "--home", self.home])
+        # The app really starts what it is given, and passes on whether that worked.
+        for script, code in (("", 0), ("raise SystemExit(3)", 1)):
+            done = subprocess.run([bridge.app_program(paths), sys.executable, "-c", script])
+            self.assertEqual(done.returncode, code)
         self.assertTrue(plist["MaterializeDatalessFiles"])
         self.assertEqual(plist["StartCalendarInterval"],
                          [{"Minute": 0}, {"Minute": 15}, {"Minute": 30}, {"Minute": 45}])
@@ -951,6 +983,7 @@ class CommandTests(TempCase):
         code, out = self.bridge("uninstall")
         self.assertEqual(code, 0)
         self.assertFalse(os.path.exists(paths.plist))
+        self.assertFalse(os.path.exists(paths.app))
         self.assertTrue(os.path.exists(paths.key))
         self.assertIn("Kept the signing key", out)
         self.bridge("uninstall", "--purge")
@@ -966,10 +999,11 @@ class CommandTests(TempCase):
         self.assertTrue(os.path.exists(paths.plist))
 
     def test_default_plist_runs_the_installed_copy(self):
-        plist = bridge.launchagent_plist(bridge.Paths())
+        paths = bridge.Paths()
+        plist = bridge.launchagent_plist(paths)
         self.assertEqual(plist["ProgramArguments"],
-                         ["/usr/bin/python3", os.path.join(bridge.DEFAULT_STATE_DIR,
-                                                           "demeter_bridge.py"), "run"])
+                         [bridge.app_program(paths), "/usr/bin/python3",
+                          os.path.join(bridge.DEFAULT_STATE_DIR, "demeter_bridge.py"), "run"])
         self.assertTrue(plist["StandardOutPath"].endswith("Library/Logs/DemeterBridge/bridge.log"))
 
 

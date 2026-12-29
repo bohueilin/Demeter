@@ -32,7 +32,8 @@ and the same Google account on both:
 
 Leave out `--enable-claude` or `--enable-antigravity` if you don't use that tool. If macOS offers to
 install the command line developer tools, accept, then run the line again. If it asks whether Terminal
-or Python may use files in iCloud Drive or Google Drive, choose **Allow**.
+or Demeter may use files in iCloud Drive or Google Drive, choose **Allow**. If you chose
+Don't Allow by mistake, turn it on in System Settings → Privacy & Security → Files & Folders.
 
 It ends by showing a code like this:
 
@@ -48,7 +49,7 @@ It ends by showing a code like this:
 
 Check that the phone shows exactly the code on your Mac, and confirm. That is all.
 
-The first file can take a few minutes: Claude Code reads its own history before it answers.
+If the Mac can't reach your cloud folder twice in a row, it shows a notice.
 
 ### With a USB cable instead (Android)
 
@@ -80,7 +81,7 @@ choices you made before.
 
 | `status` says | Do this |
 |---|---|
-| `Operation not permitted` | System Settings → Privacy & Security → Files and Folders: allow Python to use the cloud folder |
+| `macOS blocks it` or `macOS may be asking` | Choose Allow if macOS asks. Otherwise: System Settings → Privacy & Security → Files & Folders, turn it on for Demeter |
 | `The folder … is not available` | Open Google Drive on the Mac, or turn iCloud Drive on, then run setup again |
 | Antigravity is signed out | Run `agy` in Terminal, sign in, then run setup again |
 | Claude Code returned no usage report | Sign in to Claude Code with your Claude subscription, not an API key, then run setup again |
@@ -126,7 +127,9 @@ for this login.") and does not guess a number.
 
 ## Details
 
-It runs on macOS's own `/usr/bin/python3` (3.9) and `/usr/bin/openssl`, with no other packages.
+It runs on macOS's own `/usr/bin/python3` (3.9) and `/usr/bin/openssl`, with no other packages. `setup`
+also builds `Demeter.app`, a tiny app that only starts the helper: macOS gives a cloud folder to an app
+with a name, not to a nameless background program.
 
 `setup` creates the signing key (`key.pem`, mode 0600) and a bridge id, writes the config, and
 installs the LaunchAgent `com.demeter.bridge`, which runs at minutes 0, 15, 30 and 45 and
