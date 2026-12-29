@@ -11,11 +11,10 @@ jobs:
       fail-fast: false # Xcode 27 machines are scarce; the other result still counts
       matrix:
         include:
-          - { machine: macos-26, xcode: "26.6", device: iPhone }
-          - { machine: macos-26, xcode: "26.6", device: iPad } # Apple may review an iPhone app on an iPad
-          - { machine: xcode-27, xcode: "27.3", device: iPhone }
+          - { machine: macos-26, xcode: "26.6" }
+          - { machine: xcode-27, xcode: "27.3" }
     runs-on: ${{ matrix.machine }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
     defaults:
@@ -23,26 +22,32 @@ jobs:
         working-directory: apps/ios
     steps:
       - uses: actions/checkout@v4
-      - name: Choose the newest large simulator
+      - name: Start the newest large iPhone and iPad
         run: |
           xcodebuild -version
           xcrun simctl list devices available -j | python3 -c '
-          import json, sys
-          is_wanted = {"iPhone": lambda n: n.endswith("Pro Max"), "iPad": lambda n: n.startswith("iPad Pro 13")}[sys.argv[1]]
+          import json, re, sys
           devices = [(runtime, d["name"], d["udid"]) for runtime, ds in json.load(sys.stdin)["devices"].items()
-                     for d in ds if ".iOS-" in runtime and is_wanted(d["name"])]
+                     for d in ds if ".iOS-" in runtime]
           print(*devices, sep="\n", file=sys.stderr)
-          print("SIMULATOR=" + max(devices)[2])' ${{ matrix.device }} >> "$GITHUB_ENV"
-      - name: Test in the simulator
+          for name, wanted in ("IPHONE", "Pro Max$"), ("IPAD", "^iPad Pro 13"):
+              print(name + "=" + max(d for d in devices if re.search(wanted, d[1]))[2])' | tee devices.env >> "$GITHUB_ENV"
+          source devices.env
+          xcrun simctl bootstatus "$IPHONE" -b
+          xcrun simctl bootstatus "$IPAD" -b
+      # Apple may review an iPhone app on an iPad, so both are tested.
+      - name: Test on both
         run: |
           xcodebuild test -project Demeter.xcodeproj -scheme Demeter \
-            -destination "id=$SIMULATOR" -retry-tests-on-failure -test-iterations 2 \
+            -destination "id=$IPHONE" -destination "id=$IPAD" -disable-concurrent-destination-testing \
+            -retry-tests-on-failure -test-iterations 2 \
             -resultBundlePath "$RUNNER_TEMP/tests.xcresult"
       - name: What iOS said about notifications
         if: failure()
         run: |
-          xcrun simctl spawn "$SIMULATOR" log show --last 30m --style compact --info --predicate \
-            'eventMessage CONTAINS[c] "authorization" AND (process == "Demeter" OR eventMessage CONTAINS "com.demeter.app")' | tail -60
+          xcrun simctl bootstatus "$IPHONE" -b
+          xcrun simctl spawn "$IPHONE" log show --last 40m --style compact --info --debug --predicate \
+            'eventMessage CONTAINS[c] "authoriz" AND (process == "Demeter" OR (subsystem BEGINSWITH "com.apple.UserNotifications" AND eventMessage CONTAINS "demeter"))' | cut -c1-400 | tail -60
       - name: Build for a real iPhone, unsigned
         run: |
           xcodebuild build -project Demeter.xcodeproj -scheme Demeter -configuration Release \
@@ -53,7 +58,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: pictures-and-results-${{ matrix.xcode }}-${{ matrix.device }}
+          name: pictures-and-results-${{ matrix.xcode }}
           path: |
             ${{ runner.temp }}/pictures
             ${{ runner.temp }}/tests.xcresult
