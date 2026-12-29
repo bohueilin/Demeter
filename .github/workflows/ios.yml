@@ -36,6 +36,21 @@ jobs:
           source devices.env
           xcrun simctl bootstatus "$IPHONE" -b
           xcrun simctl bootstatus "$IPAD" -b
+      # A new iOS 27 simulator may never answer about notifications: a hung system process (dasd) holds
+      # them up until it is restarted. See https://github.com/MaudeCode/talaria/pull/421
+      - name: Wait until notifications work
+        run: |
+          echo '{"aps":{"alert":"test"}}' > "$RUNNER_TEMP/push.json"
+          for device in "$IPHONE" "$IPAD"; do
+            # Refused, as no such app is installed, but only once notifications work.
+            (xcrun simctl push "$device" com.demeter.none "$RUNNER_TEMP/push.json" || true) &
+            for try in {1..30}; do
+              sleep 10
+              if ! kill -0 $! 2>/dev/null; then echo "$device answered on try $try"; break; fi
+              echo "$device: no answer, restarting dasd"
+              xcrun simctl spawn "$device" launchctl kill SIGKILL user/foreground/com.apple.dasd || true
+            done
+          done
       - name: Test on the iPhone
         run: |
           xcodebuild test -project Demeter.xcodeproj -scheme Demeter \
