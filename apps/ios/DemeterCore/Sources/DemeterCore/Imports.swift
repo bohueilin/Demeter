@@ -317,8 +317,11 @@ extension DemeterData {
     private static func unnamed(_ parsed: ParsedWindow, on page: [ParsedWindow], among existing: [UsageWindow]) -> UsageWindow? {
         let own = existing.filter { $0.kind == parsed.kind }
         let main = page.filter { $0.kind == parsed.kind && Ranking.mainName.matches($0.label) }
-        guard main.count == 1, main[0].label == parsed.label, own.count == 1, own[0].source != .screenshot, own[0].label == parsed.kind.usualName else { return nil }
-        return own[0]
+        guard main.count == 1, main[0].label == parsed.label, own.count == 1 else { return nil }
+        // Pages call the same 5-hour limit "Current session" or "5-hour limit".
+        let isRenamed = parsed.kind == .session && Ranking.mainName.matches(own[0].label)
+        let isTypedIn = own[0].source != .screenshot && own[0].label == parsed.kind.usualName
+        return isRenamed || isTypedIn ? own[0] : nil
     }
 
     static func summary(of window: UsageWindow) -> String {

@@ -1,6 +1,6 @@
 # Privacy Policy: Demeter for iPhone
 
-**Effective date:** December 28, 2026
+**Effective date:** December 29, 2026
 **Applies to:** the Demeter iPhone app, version 1.0.0 and later. The Android app has [its own policy](../PRIVACY_POLICY.md).
 
 Demeter shows what's left in your AI tools, when it resets, and which one to use next.
@@ -23,7 +23,7 @@ Demeter reads pictures on your iPhone with Apple's text recognition. It saves th
 - **It sends nothing.** The app contains no code that sends your data to us or to anyone else.
 - **No sign-in and no passwords.** Demeter never asks for a password, API key or other credential.
 - **No analytics, crash reporting or ads.**
-- **No selling or sharing.** We never receive your data, so there is nothing to sell or share.
+- **No selling or sharing.** We never receive your data unless you email us, and we don't sell or share that.
 
 Apple may give developers anonymous crash and usage statistics from people who agreed to that in their iPhone's settings. Demeter adds nothing to them.
 
@@ -32,7 +32,9 @@ Apple may give developers anonymous crash and usage statistics from people who a
 - **Export:** you choose where the file goes. From then on, the app you chose handles it under its own privacy policy.
 - **Your iPhone backup:** if you back up your iPhone to iCloud or a computer, Demeter's data is part of it, like that of other apps. Apple's terms cover that backup, and we have no access to it.
 
-The *Open* buttons open a tool's own page in its app or your browser. *Privacy policy* opens this page on GitHub. *Email us for help* opens a draft in your mail app, and you press Send. Demeter adds none of your numbers to any of them.
+The *Open* buttons open a tool's own page in its app or your browser. *Privacy policy* opens this page on GitHub. Demeter adds none of your numbers to either.
+
+*Report a problem* opens a draft in your mail app with the app's version, your iOS version and, if automatic updates are on, what your Mac's tools last said. You see all of it, and nothing is sent until you press Send. We use it only to answer you and fix the problem, and delete it within 12 months, or sooner if you ask.
 
 ## 4. Notifications, widgets and Siri
 

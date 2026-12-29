@@ -19,7 +19,7 @@ extension DemeterData {
         ])
         addSample(.google, checkedAgo: 3 * .hour, now: now, [("Weekly limit", .weekly, 68, 6 * .day)])
         addSample(.muse, checkedAgo: 3 * .hour, now: now, [("Weekly limit", .weekly, 0, 3 * .day)])
-        addSample(.perplexity, checkedAgo: 3 * .hour, now: now, [("Monthly limit", .monthly, 90, 12 * .day)])
+        addSample(.perplexity, checkedAgo: 3 * .hour, now: now, [("Weekly limit", .weekly, 90, 5 * .day)])
     }
 
     private mutating func addSample(

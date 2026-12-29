@@ -52,6 +52,15 @@ struct TodayTests {
         #expect(title(hours(7)) == "Check Claude first")
     }
 
+    @Test func theMacsNumbersStayCurrentBetweenItsReadings() {
+        func title(_ age: TimeInterval, _ kind: WindowKind) -> String {
+            Words.nextTitle("Gemini", limit(tool("Gemini"), 80, days(1), kind).with { $0.observedAt = now - age; $0.source = .mac }, now: now)
+        }
+        #expect(title(hours(9), .weekly) == "Use Gemini next")
+        #expect(title(hours(10), .weekly) == "Check Gemini first")
+        #expect(title(hours(2), .session) == "Check Gemini first")
+    }
+
     @Test("Perplexity is never the one to use next")
     func perplexityIsNeverNext() {
         #expect(next(limit(perplexity, 95, hours(5))) == nil)

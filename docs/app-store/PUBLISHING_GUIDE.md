@@ -20,7 +20,7 @@ password.
 
 1. In App Store Connect create the app and paste the texts from [STORE_LISTING.md](STORE_LISTING.md).
 2. In Xcode: Product > Archive, then Distribute App > App Store Connect.
-3. Test through TestFlight. Your own devices need no review. No rule like Google's "12 testers for 14
+3. Test through TestFlight, on an iPad too: Apple may review an iPhone app on one. Your own devices need no review. No rule like Google's "12 testers for 14
    days" was found in Apple's pages.
 4. Add screenshots, answer the questions in the listing's table, and submit. On that day run
    `python3 docs/app-store/make_review_sample.py` and attach `review-sample.png` to the review notes: its reset
@@ -31,8 +31,10 @@ password.
 - No other company's product name in the app name, icon, subtitle, keywords or Siri phrases (4.1(c), 2.3.7,
   2.5.11). Lettered badges stand in for logos (5.2.1). Names appear in the app only to label what you track.
 - The privacy policy must be linked in App Store Connect and in the app. It is in Settings.
-- No API that needs a declared reason is used, so `PrivacyInfo.xcprivacy` declares none. Adding file dates,
-  `UserDefaults` or disk space checks means declaring them, or the upload is refused.
+- `PrivacyInfo.xcprivacy` declares the one API that needs a reason: `UserDefaults`, for the app's own settings
+  (CA92.1). Adding file dates or disk space checks means declaring them too, or the upload is refused.
+- If Apple asks whether you may show other companies' limits (5.2.2): the names only label numbers the person
+  supplies, there are no logos, and the app never connects to those services. Don't claim a permission.
 - Screenshots: 1 to 10, no transparency. Make both a 6.3-inch (1206 × 2622) and a 6.9-inch (1320 × 2868) set.
 
 ## Coming up

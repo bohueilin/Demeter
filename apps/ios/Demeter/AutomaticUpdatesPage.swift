@@ -11,7 +11,7 @@ struct AutomaticUpdatesPage: View {
         GuidePage("Automatic updates") {
             if let mac = model.data.mac { status(mac) } else { steps }
             VStack(alignment: .leading, spacing: 12) {
-                Text("It covers ChatGPT's Codex limit, Claude, and Gemini's Antigravity limit, if you use them on that Mac. Muse and Perplexity still need a screenshot.")
+                Text("It covers ChatGPT and Codex, Claude, and Gemini's Antigravity limit, if you use them on that Mac. Muse and Perplexity still need a screenshot.")
                 Text("The file stays in your own iCloud Drive and is not encrypted. It holds percentages, reset times, your plan's name and your Mac's name. No passwords.")
             }
             .font(.subheadline).foregroundStyle(Color.quiet)
@@ -64,7 +64,7 @@ struct AutomaticUpdatesPage: View {
     @ViewBuilder private func status(_ mac: PairedMac) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("On, from \(mac.name)").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-            Text("A few times a day, while your Mac is awake. Demeter also looks each time you open it.").foregroundStyle(Color.quiet)
+            Text("A few times a day, while your Mac is awake. Demeter also looks each time you open it. In between, iOS picks the time, if Background App Refresh is on.").foregroundStyle(Color.quiet)
         }
         if let pairing = model.macPairing {
             VStack(alignment: .leading, spacing: 4) {

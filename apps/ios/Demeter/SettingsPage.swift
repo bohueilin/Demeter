@@ -3,7 +3,9 @@ import SwiftUI
 
 struct SettingsPage: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
     @State private var isDeleting = false
+    private static let address = "bohueilin@gmail.com"
 
     var body: some View {
         List {
@@ -26,7 +28,11 @@ struct SettingsPage: View {
                 }
                 Section {
                     Link("Privacy policy", destination: URL(string: "https://github.com/bohueilin/Demeter/blob/main/docs/app-store/PRIVACY_POLICY.md")!)
-                    Link("Report a problem", destination: report)
+                    Button("Report a problem") {
+                        openURL(report) { opened in
+                            if !opened { model.message = .init(text: "No mail app opened. Write to \(Self.address)") }
+                        }
+                    }
                     LabeledContent("Version") {
                         Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "").foregroundStyle(Color.quiet)
                     }
@@ -64,7 +70,7 @@ struct SettingsPage: View {
         } ?? ""
         var mail = URLComponents()
         mail.scheme = "mailto"
-        mail.path = "bohueilin@gmail.com"
+        mail.path = Self.address
         mail.queryItems = [
             URLQueryItem(name: "subject", value: "Demeter for iPhone: a problem"),
             URLQueryItem(name: "body", value: "What went wrong?\n\n\n\nDemeter \(version), \(device.systemName) \(device.systemVersion)\(mac)"),

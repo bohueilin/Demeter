@@ -49,7 +49,7 @@ public enum Words {
 
     /// The title for the tool to use next. An old number can name the wrong tool, so it asks for a look first.
     public static func nextTitle(_ name: String, _ limit: UsageWindow, now: Date) -> String {
-        FreshnessPolicy.axis(of: limit, now: now) == .current ? "Use \(name) next" : "Check \(name) first"
+        FreshnessPolicy.isCurrent(limit, now: now) ? "Use \(name) next" : "Check \(name) first"
     }
 
     /// "That's about 36% a day until then."; nil under a day, or with nothing to use up.

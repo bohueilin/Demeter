@@ -22,7 +22,7 @@ The short version: **what Demeter stores stays on your phone. It has no internet
 - **No internet.** The app doesn't ask Android for internet access, so it can't send your data to us or to anyone else.
 - **No sign-in and no passwords.** Demeter never asks for, accepts or stores a password, API key or other credential.
 - **No analytics, crash reporting or ads.**
-- **No selling or sharing.** We never receive your data, so there is nothing to sell or share.
+- **No selling or sharing.** We never receive your data unless you email us, and we don't sell or share that.
 - **No cloud backup.** Android's automatic backup is turned off for this app.
 
 ## 3. When your numbers leave the phone
@@ -33,6 +33,8 @@ Only when you do it:
 - **Email** opens a draft in your own mail app. You press Send.
 
 From then on, the app you chose handles them under its own privacy policy. The *Open* buttons open a tool's own page in its app or your browser; Demeter passes on nothing about you.
+
+*Report a problem* opens a draft in your mail app with the app's version, your phone's model and Android version and, if automatic updates are on, what your Mac's tools last said. You see all of it, and nothing is sent until you press Send. We use it only to answer you and fix the problem, and delete it within 12 months, or sooner if you ask.
 
 ## 4. Notifications
 

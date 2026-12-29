@@ -156,6 +156,13 @@ struct ImportUndoTests {
         #expect(offered.isEmpty)
     }
 
+    @Test("a 5-hour limit the page has renamed is still the same limit")
+    mutating func renamedSession() {
+        _ = save([row("Current session", 76)], read: monday9)
+        _ = save([row("5-hour limit", 40)], read: monday9 + hours(1))
+        #expect(left == ["5-hour limit": 40])
+    }
+
     @Test("an import is listed while any limit it wrote still shows it, and undone only there")
     mutating func partly() {
         let a = save([row("Current session", 76), row("Other", 50)], read: monday9)

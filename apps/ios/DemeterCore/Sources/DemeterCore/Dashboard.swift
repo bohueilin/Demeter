@@ -18,6 +18,14 @@ public enum FreshnessPolicy {
     public static func axis(of window: UsageWindow, now: Date) -> EvidenceAxis {
         axis(observedAt: window.observedAt, duration: window.effectiveDuration, now: now)
     }
+
+    /// Whether the number may be acted on without a new look. The Mac asks some tools only every
+    /// 8 hours, so its long limits stay current a little longer than that.
+    public static func isCurrent(_ window: UsageWindow, now: Date) -> Bool {
+        let usual = ttl(window.effectiveDuration)
+        let isLongFromMac = window.source == .mac && usual == ttl(7 * .day)
+        return now.timeIntervalSince(window.observedAt) <= (isLongFromMac ? 9 * .hour : usual)
+    }
 }
 
 enum DashboardPolicy {

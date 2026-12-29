@@ -2,7 +2,7 @@
 
 For iPhone version 1.0.0. Paste each block into App Store Connect as it is. Apple does not allow other
 companies' product names in the name, subtitle, keywords or promotional text, and advises against them in
-the description, so none appear here.
+the description, so the description names none.
 
 ## Name (26 of 30 characters)
 
@@ -41,7 +41,7 @@ HOW IT WORKS
 3. Use the one in red. It has the most left for how soon it resets.
 
 YOU SUPPLY THE NUMBERS
-Demeter does not sign in to any AI tool. Every number comes from a screenshot you take, from what you type in, or from your own Mac: an optional free helper there can send your ChatGPT Codex, Claude Code and Google Antigravity limits a few times a day, while the Mac is awake. Each number shows when it was checked. If Demeter isn't sure what a picture shows, it asks you. It never fills in a guess.
+Demeter does not sign in to any AI tool. Every number comes from a screenshot you take, from what you type in, or from your own Mac: an optional free helper there can send some tools' limits a few times a day, while the Mac is awake. Each number shows when it was checked. If Demeter isn't sure what a picture shows, it asks you. It never fills in a guess.
 
 WHAT YOU GET
 - One list: what's left, and when it resets
@@ -82,7 +82,7 @@ Named after the goddess of the harvest: gather it before it's gone.
 ```
 Demeter helps people who pay for several AI subscriptions see how much of each allowance is left and when it resets. It is free, with no purchases, no ads and no account.
 
-No login is needed. The app makes no network requests. It is not affiliated with any AI company; the user supplies every number.
+No login is needed. The app makes no network requests. It is not affiliated with any AI company. Every number comes from the user: typed in, read from their own screenshot, or read from a file in their own iCloud Drive.
 
 To try it without an AI subscription:
 1. On the first page tap "See the full example" to see the app with sample numbers.
@@ -91,6 +91,10 @@ To try it without an AI subscription:
 4. Attached is a made-up sample screenshot. Save it to Photos, then use "Choose screenshots" in Demeter, or share it from Photos to Demeter. If Demeter asks "Is this right?", tap Save.
 5. The widget "Use next" is in the widget gallery, for the Home Screen and the Lock Screen.
 6. In Shortcuts, the action "Read usage screenshot" accepts an image.
+
+Settings > Automatic updates is optional and needs a free helper on the user's own Mac. The app only reads one signed file that helper saves in the user's own iCloud Drive folder. You don't need it: everything else works without it. The helper is public: https://github.com/bohueilin/Demeter/tree/main/apps/bridge
+
+Some of the AI tools listed are not available in every country. That does not affect the app.
 
 Text recognition is done on the device with Apple's Vision framework.
 ```

@@ -247,7 +247,7 @@ enum ReminderPolicy {
                 reason: "Only \(percent)% is left, less than the \(rule.minRemainingPercent)% you chose."
             )
         }
-        if FreshnessPolicy.axis(of: window, now: now) == .current { return deliver(.allowance(left: percent), window) }
+        if FreshnessPolicy.isCurrent(window, now: now) { return deliver(.allowance(left: percent), window) }
         return rule.evidencePolicy == .currentOnly
             ? .suppress(code: "evidence_too_old", reason: "The number may be out of date.")
             : deliver(.checkUsage(left: percent), window)

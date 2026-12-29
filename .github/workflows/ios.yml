@@ -11,8 +11,9 @@ jobs:
       fail-fast: false # Xcode 27 machines are scarce; the other result still counts
       matrix:
         include:
-          - { machine: macos-26, xcode: "26.6" }
-          - { machine: xcode-27, xcode: "27.3" }
+          - { machine: macos-26, xcode: "26.6", device: iPhone }
+          - { machine: macos-26, xcode: "26.6", device: iPad } # Apple may review an iPhone app on an iPad
+          - { machine: xcode-27, xcode: "27.3", device: iPhone }
     runs-on: ${{ matrix.machine }}
     timeout-minutes: 45
     env:
@@ -22,15 +23,16 @@ jobs:
         working-directory: apps/ios
     steps:
       - uses: actions/checkout@v4
-      - name: Choose the newest large iPhone simulator
+      - name: Choose the newest large simulator
         run: |
           xcodebuild -version
           xcrun simctl list devices available -j | python3 -c '
           import json, sys
-          phones = [(runtime, d["name"], d["udid"]) for runtime, ds in json.load(sys.stdin)["devices"].items()
-                    for d in ds if ".iOS-" in runtime and d["name"].endswith("Pro Max")]
-          print(*phones, sep="\n", file=sys.stderr)
-          print("SIMULATOR=" + max(phones)[2])' >> "$GITHUB_ENV"
+          is_wanted = {"iPhone": lambda n: n.endswith("Pro Max"), "iPad": lambda n: n.startswith("iPad Pro 13")}[sys.argv[1]]
+          devices = [(runtime, d["name"], d["udid"]) for runtime, ds in json.load(sys.stdin)["devices"].items()
+                     for d in ds if ".iOS-" in runtime and is_wanted(d["name"])]
+          print(*devices, sep="\n", file=sys.stderr)
+          print("SIMULATOR=" + max(devices)[2])' ${{ matrix.device }} >> "$GITHUB_ENV"
       - name: Test in the simulator
         run: |
           xcodebuild test -project Demeter.xcodeproj -scheme Demeter \
@@ -46,7 +48,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: pictures-and-results-${{ matrix.xcode }}
+          name: pictures-and-results-${{ matrix.xcode }}-${{ matrix.device }}
           path: |
             ${{ runner.temp }}/pictures
             ${{ runner.temp }}/tests.xcresult

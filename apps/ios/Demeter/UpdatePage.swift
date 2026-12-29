@@ -75,7 +75,7 @@ struct UpdatePage: View {
     /// Where to look, for the tools whose page isn't obvious once opened.
     private func hint(_ tool: Provider) -> String? {
         switch tool {
-        case .openai: "The page says Codex. It covers ChatGPT too."
+        case .openai: "The page may say Codex. The limit is the same for ChatGPT."
         case .muse: "Then tap Settings"
         default: nil
         }

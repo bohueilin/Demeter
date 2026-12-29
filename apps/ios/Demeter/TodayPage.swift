@@ -66,15 +66,19 @@ private struct UseNextCard: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var textSize
-    private var isCurrent: Bool { FreshnessPolicy.axis(of: limit, now: model.now) == .current }
+    private var isCurrent: Bool { FreshnessPolicy.isCurrent(limit, now: model.now) }
+    /// The Mac reads Antigravity's limit, which Gemini's usage page doesn't show.
+    private var onlyMacKnows: Bool { !isCurrent && limit.source == .mac && tool.provider == .google }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Button { model.path.append(.tool(tool.id)) } label: { summary.contentShape(.rect) }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(.isHeader)
-            Button { openURL(isCurrent ? tool.provider.homeURL : tool.provider.usageURL) } label: {
-                Text("Open \(tool.provider.displayLabel)").font(.headline).foregroundStyle(Color.useNext)
+            Button {
+                if onlyMacKnows { model.path.append(.automaticUpdates) } else { openURL(isCurrent ? tool.provider.homeURL : tool.provider.usageURL) }
+            } label: {
+                Text(onlyMacKnows ? "Check automatic updates" : "Open \(tool.provider.displayLabel)").font(.headline).foregroundStyle(Color.useNext)
                     .padding(.vertical, 8).frame(maxWidth: .infinity, minHeight: 50).background(.white, in: .capsule)
             }
             .buttonStyle(.plain)
@@ -216,6 +220,7 @@ private struct ToolRow: View {
 private struct TodayNotice: View {
     @Environment(AppModel.self) private var model
     @SceneStorage("declinedReminders") private var declined = false
+    @SceneStorage("declinedSilence") private var declinedSilence = ""
 
     var body: some View {
         let waiting = model.waiting.count
@@ -228,8 +233,8 @@ private struct TodayNotice: View {
             } else {
                 notice("Some of these tools are examples.", "Remove them") { model.change { $0.removeSamples() } }
             }
-        } else if let silence = model.data.mac?.silence(now: model.now) {
-            notice(silence, "Check") { model.path.append(.automaticUpdates) }
+        } else if let silence = model.data.mac?.silence(now: model.now), silence != declinedSilence {
+            notice(silence, "Check", decline: { declinedSilence = silence }) { model.path.append(.automaticUpdates) }
         } else if model.permission == .notDetermined, !declined, model.data.rules.contains(where: \.enabled) {
             notice("Get a reminder before a limit resets?", "Turn on", decline: { declined = true }) {
                 Task { await model.askToNotify() }
