@@ -7,10 +7,16 @@ permissions:
   contents: read
 jobs:
   test:
-    runs-on: xcode-27
+    strategy:
+      fail-fast: false # Xcode 27 machines are scarce; the other result still counts
+      matrix:
+        include:
+          - { machine: macos-26, xcode: "26.6" }
+          - { machine: xcode-27, xcode: "27.3" }
+    runs-on: ${{ matrix.machine }}
     timeout-minutes: 45
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
     defaults:
       run:
         working-directory: apps/ios
@@ -40,7 +46,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: pictures-and-results
+          name: pictures-and-results-${{ matrix.xcode }}
           path: |
             ${{ runner.temp }}/pictures
             ${{ runner.temp }}/tests.xcresult
