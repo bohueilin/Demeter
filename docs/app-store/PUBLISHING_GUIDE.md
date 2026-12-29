@@ -23,7 +23,7 @@ password.
 3. In Xcode: Product > Archive, then Distribute App > App Store Connect.
 4. Test through TestFlight, on an iPad too: Apple may review an iPhone app on one. Your own devices need no review. No rule like Google's "12 testers for 14
    days" was found in Apple's pages.
-5. Add screenshots, answer the questions in the listing's table, and submit. On that day run
+5. Add the pictures in [screenshots](screenshots) (6.9-inch iPhone), answer the questions in the listing's table, and submit. On that day run
    `python3 docs/app-store/make_review_sample.py` and attach `review-sample.png` to the review notes: its reset
    date must still be ahead when Apple looks. Fill in that date in step 4 of the notes, choose the picture in
    Demeter once yourself, and make a new one for every resubmission.
