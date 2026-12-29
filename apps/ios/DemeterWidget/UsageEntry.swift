@@ -101,9 +101,10 @@ extension UsageEntry.Content {
         let order = Ranking.byUrgency(data.accounts, limits, now: now)
         func line(_ account: MonitoredAccount) -> ToolLine { ToolLine(account, limits[account.id] ?? [], now: now) }
 
-        if let next = Ranking.nextToUse(order, limits, now: now) {
+        if let next = Ranking.nextToUse(order, limits, now: now),
+           let limit = Ranking.currentLead(limits[next.id] ?? [], now: now) {
             self.init(
-                title: "Use \(next.nickname) next", isSuggestion: true, main: line(next),
+                title: Words.nextTitle(next.nickname, limit, now: now), isSuggestion: true, main: line(next),
                 others: order.filter { $0.id != next.id }.map(line)
             )
         } else {

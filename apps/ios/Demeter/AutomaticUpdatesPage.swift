@@ -75,7 +75,7 @@ struct AutomaticUpdatesPage: View {
         } else if let silence = mac.silence(now: model.now) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(silence).font(.headline)
-                Text("Check that your Mac is awake and online, and uses the same iCloud account as this iPhone.").font(.subheadline).foregroundStyle(Color.quiet)
+                Text("Check that your Mac is awake and online, and uses the same iCloud account as this iPhone. If it asks to use iCloud Drive files, choose Allow.").font(.subheadline).foregroundStyle(Color.quiet)
             }
         }
         if let refusal = mac.refusal, model.macPairing == nil {

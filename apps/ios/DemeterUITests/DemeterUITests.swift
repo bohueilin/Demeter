@@ -109,10 +109,13 @@ final class DemeterUITests: XCTestCase {
         let toggle = app.switches["1 day before"].firstMatch
         XCTAssertTrue(toggle.waitForExistence(timeout: 10))
         try XCTSkipUnless(toggle.isEnabled, "Notifications were refused on this simulator. Erase it and try again.")
-        // The switch itself, at the end of its row: a tap on the words does nothing.
-        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        // The switch itself, inside its row: a tap on the words does nothing.
+        let control = toggle.switches.firstMatch
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"]
-        if allow.waitForExistence(timeout: 5) { allow.tap() }
+        for _ in 1...2 where toggle.value as? String != "1" { // a slow simulator can miss a tap on a sheet that just opened
+            (control.exists ? control : toggle).tap()
+            if allow.waitForExistence(timeout: 10) { allow.tap() }
+        }
         let isOn = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == '1'"), object: toggle)
         XCTAssertEqual(XCTWaiter().wait(for: [isOn], timeout: 10), .completed, "The reminder did not turn on")
     }

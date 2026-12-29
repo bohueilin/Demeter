@@ -44,6 +44,14 @@ struct TodayTests {
         #expect(next(weekly, limit(claude, 0, hours(-1), .session), other) == "Claude")
     }
 
+    @Test func anOldNumberAsksForALookFirst() {
+        func title(_ age: TimeInterval) -> String {
+            Words.nextTitle("Claude", limit(tool("Claude"), 80, days(1)).with { $0.observedAt = now - age }, now: now)
+        }
+        #expect(title(hours(6)) == "Use Claude next")
+        #expect(title(hours(7)) == "Check Claude first")
+    }
+
     @Test("Perplexity is never the one to use next")
     func perplexityIsNeverNext() {
         #expect(next(limit(perplexity, 95, hours(5))) == nil)

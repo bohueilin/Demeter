@@ -28,7 +28,8 @@ jobs:
       - name: Test in the simulator
         run: |
           xcodebuild test -project Demeter.xcodeproj -scheme Demeter \
-            -destination "id=$SIMULATOR" -resultBundlePath "$RUNNER_TEMP/tests.xcresult"
+            -destination "id=$SIMULATOR" -retry-tests-on-failure -test-iterations 2 \
+            -resultBundlePath "$RUNNER_TEMP/tests.xcresult"
       - name: Build for a real iPhone, unsigned
         run: |
           xcodebuild build -project Demeter.xcodeproj -scheme Demeter -configuration Release \

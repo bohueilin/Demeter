@@ -84,7 +84,7 @@ struct NextToolIntent: AppIntent {
         }
         let checked = TimeFormat.agoPhrase(limit.observedAt, now: now)
         let line = Words.leadLine(limit, of: limits[next.id] ?? [], now: now)
-        return "Use \(next.nickname) next. \(left)% left, checked \(checked). \(line)."
+        return "\(Words.nextTitle(next.nickname, limit, now: now)). \(left)% left, checked \(checked). \(line)."
     }
 }
 

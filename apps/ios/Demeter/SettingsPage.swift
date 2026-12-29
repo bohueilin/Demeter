@@ -26,7 +26,7 @@ struct SettingsPage: View {
                 }
                 Section {
                     Link("Privacy policy", destination: URL(string: "https://github.com/bohueilin/Demeter/blob/main/docs/app-store/PRIVACY_POLICY.md")!)
-                    Link("Email us for help", destination: URL(string: "mailto:bohueilin@gmail.com?subject=Demeter%20for%20iPhone")!)
+                    Link("Report a problem", destination: report)
                     LabeledContent("Version") {
                         Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "").foregroundStyle(Color.quiet)
                     }
@@ -52,6 +52,24 @@ struct SettingsPage: View {
         } message: {
             Text("Your tools, numbers, reminders and history are deleted from this iPhone. This can't be undone.")
         }
+    }
+
+    /// What a report needs to be useful, and nothing about the person's tools or numbers.
+    private var report: URL {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        let device = UIDevice.current
+        let mac = model.data.mac.map { mac in
+            let problems = [mac.refusal] + mac.tools.map(\.detail)
+            return "\nAutomatic updates: on. " + problems.compactMap { $0 }.joined(separator: " ")
+        } ?? ""
+        var mail = URLComponents()
+        mail.scheme = "mailto"
+        mail.path = "bohueilin@gmail.com"
+        mail.queryItems = [
+            URLQueryItem(name: "subject", value: "Demeter for iPhone: a problem"),
+            URLQueryItem(name: "body", value: "What went wrong?\n\n\n\nDemeter \(version), \(device.systemName) \(device.systemVersion)\(mac)"),
+        ]
+        return mail.url!
     }
 
     private var reminders: some View {

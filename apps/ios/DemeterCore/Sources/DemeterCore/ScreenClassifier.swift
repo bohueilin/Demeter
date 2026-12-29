@@ -88,7 +88,7 @@ enum ScreenClassifier {
     /// them that has a number has at least one of these: read back in, an old number would pass for a
     /// new one.
     private static let demeterOwn = Pattern(
-        #"\w{2,}.*\bdemeter\b|\bdemeter\b.*\w{2,}|^use (?:.+ )?next$|\b(?:add|update) my numbers\b|\babout \d+% a day until then\b|\bneeds a new number\b|"# +
+        #"\w{2,}.*\bdemeter\b|\bdemeter\b.*\w{2,}|^use (?:.+ )?next$|^check .+ first$|\b(?:add|update) my numbers\b|\babout \d+% a day until then\b|\bneeds a new number\b|"# +
             // "Screenshot 25 min ago", "Typed in just now": an age, as a Mac names its files "Screenshot 2026-12-28 at…"
             #"\b(?:screenshot|typed in|pasted|from your mac) (?:just now|yesterday|\d+ ?(?:min|h|days?)\b)|\bnumbers from your mac\b|"# +
             // "checked 25 min ago", "checked 9:14 AM", "checked Nov 24"

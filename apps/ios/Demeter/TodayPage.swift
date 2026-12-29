@@ -66,13 +66,14 @@ private struct UseNextCard: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var textSize
+    private var isCurrent: Bool { FreshnessPolicy.axis(of: limit, now: model.now) == .current }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Button { model.path.append(.tool(tool.id)) } label: { summary.contentShape(.rect) }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(.isHeader)
-            Button { openURL(tool.provider.homeURL) } label: {
+            Button { openURL(isCurrent ? tool.provider.homeURL : tool.provider.usageURL) } label: {
                 Text("Open \(tool.provider.displayLabel)").font(.headline).foregroundStyle(Color.useNext)
                     .padding(.vertical, 8).frame(maxWidth: .infinity, minHeight: 50).background(.white, in: .capsule)
             }
@@ -93,7 +94,7 @@ private struct UseNextCard: View {
             let heading = isLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 12))
             heading {
                 ToolBadge(provider: tool.provider, size: 44, onRed: true)
-                Text("Use \(tool.nickname) next").font(.title2.bold())
+                Text(Words.nextTitle(tool.nickname, limit, now: model.now)).font(.title2.bold())
                     .padding(.trailing, isLarge ? 0 : 40) // the bell stands there
             }
             .frame(minHeight: 44)
@@ -113,7 +114,7 @@ private struct UseNextCard: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(line).font(.headline)
                 // An old number overstates what is left, so no pace is worked out from it.
-                if let pace = Words.isOld(limit, now: model.now) ? "You may have less by now." : Words.paceLine(limit, now: model.now) {
+                if let pace = isCurrent ? Words.paceLine(limit, now: model.now) : "You may have less by now." {
                     Text(pace).font(.subheadline)
                 }
             }
