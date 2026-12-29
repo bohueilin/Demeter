@@ -165,7 +165,7 @@ fun MacHelperScreen(viewModel: DemeterViewModel, onBack: () -> Unit) {
                     context.startActivity(Intent.createChooser(send, "Send the guide to your Mac"))
                 }, FlushLeft) { Text("Send the guide to your Mac") }
             }
-            Step(2, "Choose the file", "It's called demeter-bridge.json, in the Demeter folder of your cloud.") {
+            Step(2, "Choose the file", "Open your cloud there, with the same account as on your Mac. Then search for demeter-bridge.json.") {
                 if (source != null) StatusLine(ok = false, text = "Demeter can no longer read ${FolderGrants.displayPath(source)}")
                 FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilledTonalButton(onClick = chooseFile) { Text(if (source == null) "Choose the file" else "Choose the file again") }
@@ -267,7 +267,7 @@ fun MacHelperScreen(viewModel: DemeterViewModel, onBack: () -> Unit) {
                     if (usesCable) {
                         "Check that your Mac is awake and connected to this phone."
                     } else {
-                        "Check that your Mac is awake and online, and that its cloud app is running."
+                        "Check that your Mac is awake and online, and that its cloud app is running. If it asks to use your cloud files, choose Allow."
                     },
                     style = MaterialTheme.typography.bodyMedium,
                 )

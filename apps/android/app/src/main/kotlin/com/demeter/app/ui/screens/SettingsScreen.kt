@@ -148,6 +148,9 @@ fun SettingsScreen(
                 accounts.any { it.nickname.endsWith(SampleData.SUFFIX) },
                 CARD_INSET,
             ) { if (it) viewModel.seedSamples() else viewModel.clearSamples {} }
+            SettingRow("Report a problem", "Your mail app opens. You see everything before you press Send.") {
+                EmailComposer.reportProblem(context, pairings.orEmpty().firstNotNullOfOrNull { it.lastStatus })
+            }
             SettingRow("Privacy policy") { ProviderLinks.open(context, ProviderLinks.PRIVACY_POLICY) }
         }
         Text(

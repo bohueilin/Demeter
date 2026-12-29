@@ -254,6 +254,10 @@ fun resetLine(window: UsageWindow, now: Instant, zone: ZoneId = ZoneId.systemDef
 fun isOld(window: UsageWindow, now: Instant): Boolean =
     FreshnessPolicy.evidenceAxis(window.observedAt, window.effectiveDuration, now) == EvidenceAxis.STALE
 
+/** The title for the tool to use next. An old number can name the wrong tool, so it asks for a look first. */
+fun nextTitle(name: String, window: UsageWindow, now: Instant): String =
+    if (FreshnessPolicy.isCurrent(window, now)) "Use $name next" else "Check $name first"
+
 /** "That's about 36% a day until then."; null under a day, or with nothing to use up. */
 fun paceLine(window: UsageWindow, now: Instant, zone: ZoneId = ZoneId.systemDefault()): String? =
     DashboardPolicy.percentPerDay(window, now, zone)?.let { "That's about $it% a day until then." }

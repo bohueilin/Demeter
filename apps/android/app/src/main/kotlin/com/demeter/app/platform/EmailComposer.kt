@@ -3,6 +3,8 @@ package com.demeter.app.platform
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import com.demeter.app.BuildConfig
 
 /**
  * Hands a pre-filled message to whatever mail app the user has installed, via a `mailto:` intent.
@@ -30,6 +32,15 @@ object EmailComposer {
             putExtra(Intent.EXTRA_SUBJECT, subject)
             putExtra(Intent.EXTRA_TEXT, body)
         }
+
+    /** What a report needs to be useful, and nothing about the person's tools or numbers. */
+    fun reportProblem(context: Context, macStatus: String?) = compose(
+        context,
+        "bohueilin@gmail.com",
+        "Demeter for Android: a problem",
+        "What went wrong?\n\n\n\nDemeter ${BuildConfig.VERSION_NAME}, Android ${Build.VERSION.RELEASE}, ${Build.MODEL}" +
+            macStatus?.let { "\nAutomatic updates: $it" }.orEmpty(),
+    )
 
     fun compose(context: Context, to: String, subject: String, body: String) {
         val intent = intentFor(to, subject, body).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

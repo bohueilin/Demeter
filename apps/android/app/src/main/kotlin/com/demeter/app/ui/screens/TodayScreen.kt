@@ -59,6 +59,7 @@ import com.demeter.app.platform.TimeFormat
 import com.demeter.app.ui.DemeterViewModel
 import com.demeter.app.ui.theme.DemeterColors
 import com.demeter.domain.model.DashboardPolicy
+import com.demeter.domain.model.FreshnessPolicy
 import com.demeter.domain.model.MonitoredAccount
 import com.demeter.domain.model.UsageWindow
 import java.time.Instant
@@ -307,6 +308,7 @@ private fun UseNextCard(
 ) {
     val context = LocalContext.current
     val percent = percentLeft(limit) ?: 0 // a suggestion always has a number
+    val isCurrent = FreshnessPolicy.isCurrent(limit, now)
     Card(
         onClick = onOpen,
         modifier = modifier.fillMaxWidth(),
@@ -318,7 +320,7 @@ private fun UseNextCard(
                 ProviderBadge(account.provider, diameter = 48.dp)
                 Spacer(Modifier.width(14.dp))
                 Text(
-                    "Use ${account.nickname} next",
+                    nextTitle(account.nickname, limit, now),
                     Modifier.weight(1f).semantics { heading() },
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
@@ -339,11 +341,11 @@ private fun UseNextCard(
             Spacer(Modifier.height(12.dp))
             Text(line, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             // An old number overstates what is left, so no pace is worked out from it.
-            val pace = if (isOld(limit, now)) "You may have less by now." else paceLine(limit, now)
+            val pace = if (isCurrent) paceLine(limit, now) else "You may have less by now."
             pace?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
             Spacer(Modifier.height(16.dp))
             Button(
-                onClick = { ProviderLinks.openHome(context, account.provider) },
+                onClick = { if (isCurrent) ProviderLinks.openHome(context, account.provider) else ProviderLinks.openUsage(context, account.provider) },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = DemeterColors.UseNext),
             ) { Text("Open ${account.provider.displayLabel}", style = MaterialTheme.typography.titleMedium) }

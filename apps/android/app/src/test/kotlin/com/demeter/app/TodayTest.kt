@@ -2,6 +2,7 @@ package com.demeter.app
 
 import com.demeter.app.ui.screens.leadLine
 import com.demeter.app.ui.screens.leadWindow
+import com.demeter.app.ui.screens.nextTitle
 import com.demeter.app.ui.screens.nextToUse
 import com.demeter.app.ui.screens.nothingToRush
 import com.demeter.app.ui.screens.quickLeads
@@ -54,6 +55,13 @@ class TodayTest {
         assertEquals("Gemini", next(weekly, limit(claude, 0, Duration.ofHours(2), WindowKind.SESSION), other))
         // Once that limit has reset, the tool is free again.
         assertEquals("Claude", next(weekly, limit(claude, 0, Duration.ofHours(-1), WindowKind.SESSION), other))
+    }
+
+    @Test
+    fun `an old number asks for a look before the tool is recommended`() {
+        val weekly = limit(claude, 80, Duration.ofDays(1))
+        assertEquals("Use Claude next", nextTitle("Claude", weekly.copy(observedAt = now.minus(Duration.ofHours(6))), now))
+        assertEquals("Check Claude first", nextTitle("Claude", weekly.copy(observedAt = now.minus(Duration.ofHours(7))), now))
     }
 
     @Test

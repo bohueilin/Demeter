@@ -17,6 +17,7 @@ import com.demeter.app.ui.screens.blockedBy
 import com.demeter.app.ui.screens.byUrgency
 import com.demeter.app.ui.screens.isUsedUp
 import com.demeter.app.ui.screens.leadWindow
+import com.demeter.app.ui.screens.nextTitle
 import com.demeter.app.ui.screens.nextToUse
 import com.demeter.app.ui.screens.percentLeft
 import com.demeter.app.ui.screens.providerLogoRes
@@ -104,7 +105,7 @@ object UsageWidget {
             views.setViewVisibility(R.id.w_empty, if (accounts.isEmpty()) View.VISIBLE else View.GONE)
             views.setViewVisibility(R.id.w_title, if (next == null) View.VISIBLE else View.GONE)
             views.setViewVisibility(R.id.w_next, if (next == null) View.GONE else View.VISIBLE)
-            views.setTextViewText(R.id.w_next, "Use ${next?.nickname} next")
+            next?.let { views.setTextViewText(R.id.w_next, nextTitle(it.nickname, headline.getValue(it.id)!!, now)) }
             // The host may re-apply onto the existing views, so clear the previous rows first.
             views.removeAllViews(R.id.w_rows)
             accounts.take(fit.rows).forEach { account ->

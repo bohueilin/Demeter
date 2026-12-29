@@ -82,7 +82,7 @@ object ScreenClassifier {
     // Words only Demeter's own pages, widget and reminders show, on a phone of either kind. Every one of them that has a
     // number has at least one of these: read back in, an old number would pass for a new one.
     private val DEMETER_OWN = Regex(
-        """\bdemeter\b|^use (?:.+ )?next$|\b(?:add|update) my numbers\b|\babout \d+% a day until then\b|\bneeds a new number\b|""" +
+        """\bdemeter\b|^use (?:.+ )?next$|^check .+ first$|\b(?:add|update) my numbers\b|\babout \d+% a day until then\b|\bneeds a new number\b|""" +
             // "Screenshot 25 min ago", "From your Mac just now": an age, as a Mac names its files "Screenshot 2026-12-28 at…"
             """\b(?:screenshot|typed in|pasted|from your mac) (?:just now|yesterday|\d+ ?(?:min|h|days?)\b)|\bno new numbers from your mac\b|""" +
             // "checked 25 min ago", "checked 9:14 AM", "checked Nov 24"
