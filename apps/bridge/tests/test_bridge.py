@@ -371,6 +371,14 @@ class ClaudeTests(TempCase):
         self.assertEqual([c["id"] for c in state["codex_cache"]["health"]], ["codex"])
         self.assertEqual(bridge.collect_all(config, state, paths, self.path("none")), first)
 
+    def test_an_older_log_does_not_replace_a_newer_reading(self):
+        newer, older = [{"observed_at": 2000}], [{"observed_at": 1000}]
+        failed = [{"id": "codex", "status": "error", "detail": None}]
+        state = {"codex_cache": {"at": at(11), "windows": newer, "health": [{"status": "ok"}]}}
+        windows, status = bridge.on_schedule("codex_cache", state, at(17), lambda: (older, failed))
+        self.assertEqual((windows, status), (newer, failed))
+        self.assertEqual(state["codex_cache"]["windows"], newer)
+
     def test_asked_at_5_11_17_and_23_and_an_hour_after_a_failure(self):
         def due(asked, now, status="ok"):
             return bridge.is_due({"at": asked, "health": [{"status": status}]}, now)

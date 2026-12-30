@@ -642,14 +642,19 @@ def is_due(cache, now):
     return asked < next(hour for hour in hours if hour.hour in ASK_HOURS).timestamp()
 
 
+def newest(windows):
+    return max((w["observed_at"] for w in windows), default=0)
+
+
 def on_schedule(name, state, now, ask):
     """In between, the last reading is sent again with its original observed_at."""
     cache = state.get(name)
     if cache and not is_due(cache, now):
         return cache["windows"], cache["health"]
     windows, status = ask()
-    if not windows and cache:
-        windows = cache["windows"]  # a phone may not have seen them yet
+    # A failed ask finds nothing, or only an older log; a phone may not have the last reading yet.
+    if cache and newest(cache["windows"]) > newest(windows):
+        windows = cache["windows"]
     state[name] = {"at": now, "windows": windows, "health": status}
     return windows, status
 
@@ -977,7 +982,8 @@ def launchagent_plist(paths):
         "StandardErrorPath": paths.log,
         "EnvironmentVariables": {"PATH": ":".join(TOOL_DIRS + ["/usr/bin", "/bin", "/usr/sbin",
                                                                "/sbin"])},
-        "ProcessType": "Background",
+        # No "ProcessType": "Background": on a busy Mac that made the tools ten times slower, and
+        # their answers came too late.
         # A cloud app may keep only the cloud's copy of a file it has synced. Without this, macOS
         # refuses to bring it back for a background job, and every later write fails.
         "MaterializeDatalessFiles": True,
