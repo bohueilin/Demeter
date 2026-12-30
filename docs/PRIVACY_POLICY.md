@@ -1,6 +1,6 @@
 # Privacy Policy: Demeter (AI Usage Reminder)
 
-**Effective date:** December 28, 2026
+**Effective date:** December 29, 2026
 **Applies to:** the Demeter Android app, version 2.4.0 and later (package `com.demeter.app`). The iPhone app has [its own policy](app-store/PRIVACY_POLICY.md).
 
 Demeter shows what's left in your AI tools, when it resets, and which one to use next.
